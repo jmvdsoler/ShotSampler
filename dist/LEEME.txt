@@ -1,0 +1,46 @@
+ShotSampler 1.0.0 - Sampler VST3 gratuito para FL Studio (Windows x64)
+=====================================================================
+
+Que es
+-------
+Instrumento VST3 con hasta 30 samples (WAV, AIFF, FLAC, MP3, OGG y WavPack .wv) con choke
+mediante fade, ventana de doble golpe, disparo secuencial o aleatorio, gate por nota, pitch
+cromatico, Resample/Stretch, recorte automatico del silencio (Trim) y edicion por sample en una
+sola ventana. Gratis.
+
+Instalacion rapida (recomendada)
+--------------------------------
+1. Cierra FL Studio por completo.
+2. Descomprime TODO este ZIP en una carpeta (no ejecutes el .cmd desde dentro del ZIP).
+3. Haz doble clic en "Instalar en FL Studio.cmd".
+4. Acepta el aviso de permisos de administrador (UAC). El instalador copia ShotSampler.vst3 a
+   C:\Program Files\Common Files\VST3\ShotSampler.vst3 y comprueba que se copio bien.
+   (Si Windows SmartScreen muestra un aviso por ser un plugin sin firma, pulsa
+   "Mas informacion" -> "Ejecutar de todas formas". El instalador es un script de texto visible.)
+5. Abre FL Studio -> Opciones -> Gestionar plugins -> Find plugins / rescanear.
+6. Channel Rack -> + -> Installed -> ShotSampler.
+
+Instalacion manual (alternativa)
+--------------------------------
+Cierra FL Studio y copia la carpeta "ShotSampler.vst3" a:
+   C:\Program Files\Common Files\VST3\
+(necesitas permisos de administrador). Despues rescannea en FL Studio.
+
+Desinstalar
+-----------
+Borra la carpeta C:\Program Files\Common Files\VST3\ShotSampler.vst3, o ejecuta desde PowerShell:
+   powershell -ExecutionPolicy Bypass -File Instalar-ShotSampler.ps1 -Uninstall
+
+App Standalone (opcional)
+-------------------------
+"ShotSampler Standalone.exe" abre el plugin fuera de FL Studio para probarlo sin DAW.
+
+Apoya el proyecto (es gratis)
+-----------------------------
+ShotSampler es gratuito. Si te resulta util, la mejor forma de apoyarlo es descargar y usar mi
+app AMI: MIDI Instruments (controlador MIDI con varios instrumentos por USB o WiFi, ideal para
+FL Studio):
+   https://play.google.com/store/apps/details?id=com.jairosoler.ami
+
+Documentacion completa, codigo fuente y licencia (AGPL-3.0):
+   https://github.com/jmvdsoler/ShotSampler

@@ -1,0 +1,17 @@
+# Salidas de compilación y archivos locales del IDE
+/build/
+/.vs/
+/.vscode/
+*.user
+*.suo
+*.VC.db
+*.pdb
+*.ilk
+*.obj
+
+# JUCE 8.0.15 no se incluye en el repositorio: build.ps1 lo descarga en external/JUCE
+/external/JUCE/
+
+# Empaquetado temporal para Releases
+/dist/*.zip
+/ReleaseNotes-*.md
