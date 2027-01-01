@@ -42,6 +42,7 @@ private:
     shotsampler::Engine& engine;
     int slotId = -1;
     std::uint64_t peaksUid = 0;
+    int peaksTrimStart = 0, peaksTrimEnd = 0;   // trim window the cached peaks were computed for
     std::vector<float> peaksMin, peaksMax;
     float displayScale = 1.0f;
     Handle drag = Handle::None, hoverHandle = Handle::None;

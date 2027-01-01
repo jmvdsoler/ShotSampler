@@ -1,20 +1,25 @@
-ShotSampler 1.1.0 - Sampler VST3 gratuito para FL Studio (Windows x64)
+ShotSampler 1.2.0 - Sampler VST3 gratuito para FL Studio (Windows x64)
 =====================================================================
 
 Que es
 -------
 Instrumento VST3 con hasta 30 samples (WAV, AIFF, FLAC, MP3, OGG y WavPack .wv) con choke
 mediante fade, ventana de doble golpe, disparo secuencial o aleatorio, gate por nota, pitch
-cromatico, Resample/Stretch, recorte automatico del silencio (Trim + Trim extra), Fade RND con
+cromatico, Resample/Stretch, Trim con corte fisico del sample (estilo FL Studio), Fade RND con
 Curva RND y edicion por sample en una sola ventana. Gratis.
 
-Novedades de la 1.1.0
+Novedades de la 1.2.0
 ---------------------
-- Trim extra (0-100 ms): knob junto a Trim para quitar mas silencio por delante y por detras
-  cuando el recorte automatico aun deja algo de silencio (solo activo con Trim encendido).
-- Curva RND (0-100 %): knob junto a Fade RND para hacer el fade-out aleatorio mas pronunciado
-  sin cambiar su duracion aleatoria (solo activo si Fade RND es mayor que 0).
-- "Permitir repetir" ahora aparece deshabilitado y no responde mientras Random esta apagado.
+- Trim rediseñado como en FL Studio: un unico knob Trim (0-100 %) que corta el sample
+  fisicamente en lugar de mover los tiradores Start/End. La onda y la reproduccion usan solo el
+  sample recortado; los tiradores se quedan en los extremos (o donde los dejes a mano).
+  0 % = sample completo; 50 % por defecto = umbral -60 dB (recorte automatico al cargar);
+  100 % = -24 dB (quita tambien ruido de fondo y colas bajas).
+- Desaparecen el interruptor Trim y el antiguo knob Trim extra.
+- Estado v8: los proyectos anteriores (v1-v7) se migran solos (su region guardada pasa a ser el
+  corte fisico del sample, con la misma reproduccion).
+- Se mantiene todo lo de la 1.1.0: Curva RND junto a Fade RND y "Permitir repetir" solo
+  disponible con Random activado.
 
 Instalacion rapida (recomendada)
 --------------------------------

@@ -51,8 +51,17 @@ namespace shotsampler
                     float velocityGain, double hostSampleRate, float startJitterSeconds = 0.0f,
                     float fadeOutSeconds = 0.0f, float fadeOutCurve = 0.0f) noexcept
         {
-            srcL = asset->audio.getReadPointer (0);
-            srcR = asset->audio.getReadPointer (1);
+            // The sample is the physically trimmed window of the asset: Start/End are relative to it
+            // and the read pointers begin at its first sample (the full buffer never moves). The
+            // packed window is read once so start and length always belong to the same cut, even if
+            // the Trim knob is moved concurrently.
+            const std::uint64_t trimRange = asset->getTrimRangePacked();
+            const int trimStart = (int) (trimRange >> 32);
+            const int trimEnd   = (int) (trimRange & 0xffffffffull);
+            const int srcLen    = juce::jmax (1, trimEnd - trimStart);
+
+            srcL = asset->audio.getReadPointer (0) + trimStart;
+            srcR = asset->audio.getReadPointer (1) + trimStart;
 
             note = midiNote;
             gate = p.gate;
@@ -61,8 +70,6 @@ namespace shotsampler
             fadeTotal = 0;
             fadeElapsed = 0;
             active = true;
-
-            const int srcLen = asset->audio.getNumSamples();
 
             double s = juce::jlimit (0.0, 1.0, (double) p.start);
             double e = juce::jlimit (0.0, 1.0, (double) p.end);

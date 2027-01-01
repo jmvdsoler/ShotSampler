@@ -13,8 +13,30 @@ namespace shotsampler
     // Micro-fade used when two triggers fall inside the double-hit window.
     inline constexpr float kAntiClickMs = 3.0f;
 
-    // Extra cut on top of the automatic trim ("Trim extra" knob), per sample.
-    inline constexpr float kTrimExtraMaxMs = 100.0f;
+    // "Trim" knob (per sample, 0..100 %, like FL Studio's Sampler TRIM knob): cuts the sample itself
+    // (leading/trailing silence is physically removed: the waveform shows only the trimmed audio and
+    // playback uses only that part; Start/End handles stay at the ends).
+    //   0 %          = no trim (the whole sample is kept)
+    //   just above 0 = only near-silence is removed (-100 dB relative to the peak)
+    //   50 % (def.)  = -60 dB relative to the peak (the classic automatic trim)
+    //   100 %        = most aggressive: -24 dB relative to the peak (threshold-like FL's TRIM at max)
+    inline constexpr float kTrimMaxPct = 100.0f;
+    inline constexpr float kTrimDefaultPct = 50.0f;
+    inline constexpr float kTrimMinThresholdDb = -100.0f;
+    inline constexpr float kTrimBaseThresholdDb = -60.0f;
+    inline constexpr float kTrimMaxThresholdDb = -24.0f;
+
+    /** Silence threshold (dB relative to the asset peak) for a Trim knob value pct > 0 (0 = no trim). */
+    inline float trimThresholdDb (float pct) noexcept
+    {
+        pct = juce::jlimit (0.0f, kTrimMaxPct, pct);
+        if (pct <= kTrimDefaultPct)
+            return kTrimMinThresholdDb
+                 + (kTrimBaseThresholdDb - kTrimMinThresholdDb) * (pct / kTrimDefaultPct);
+        return kTrimBaseThresholdDb
+             + (kTrimMaxThresholdDb - kTrimBaseThresholdDb)
+                 * ((pct - kTrimDefaultPct) / (kTrimMaxPct - kTrimDefaultPct));
+    }
 
     // "Curva RND": emphasis of the Fade RND shape (0 = raised cosine, 100 = most pronounced).
     inline constexpr float kFadeRandomCurveMaxPct = 100.0f;
@@ -40,8 +62,7 @@ namespace shotsampler
         std::atomic<int>   mode    { 0 };       // PwMode
         std::atomic<bool>  reverse { false };
         std::atomic<bool>  gate    { false };
-        std::atomic<bool>  trim    { true };    // auto-trim leading/trailing silence (default ON, applied on load)
-        std::atomic<float> trimExtraMs { 0.0f }; // 0 .. 100: extra ms cut from both ends on top of auto-trim (only while Trim is ON)
+        std::atomic<float> trimPct { kTrimDefaultPct }; // 0 = no trim (full sample); 0..100 = silence threshold (see trimThresholdDb)
     };
 
     struct GlobalParams
@@ -59,19 +80,81 @@ namespace shotsampler
         std::atomic<float> fadeRandomCurve { 0.0f }; // 0 .. 100 (%): Fade RND shape emphasis (0 = raised cosine, 100 = max pronounced)
     };
 
-    /** Immutable audio asset. Once published to a slot it is never modified. */
+    /**
+        Audio asset: the decoded full audio (never modified) plus an optional physical trim window.
+        The trim window [trimStart, trimEnd) selects which part of 'audio' is the actual sample: the
+        waveform only draws that part, and playback (and the Start/End handles) are relative to it.
+        'audio' is immutable and shared with playing voices; the window is updated in place through a
+        single atomic 64-bit value (0 = whole sample), so the audio thread always reads a consistent
+        pair. A SampleAsset's trim window belongs to the slot that owns it.
+    */
     struct SampleAsset : public juce::ReferenceCountedObject
     {
         using Ptr = juce::ReferenceCountedObjectPtr<SampleAsset>;
 
-        juce::AudioBuffer<float> audio;      // always stereo (mono sources are duplicated)
+        juce::AudioBuffer<float> audio;      // always stereo (mono sources are duplicated); full audio
         double sourceSampleRate = 44100.0;
         int sourceChannels = 1;
         juce::String fileName;               // file name only (used for sorting / display)
         juce::MemoryBlock originalFile;      // original file bytes, embedded in the plugin state
         std::uint64_t uid = 0;               // unique per decoded asset (cache invalidation)
 
+        std::atomic<std::uint64_t> trimRange { 0 };   // packed (trimStart << 32) | trimEnd; 0 = whole sample
+
+        int getFullNumSamples() const noexcept { return audio.getNumSamples(); }
+
+        std::uint64_t getTrimRangePacked() const noexcept
+        {
+            const auto v = trimRange.load (std::memory_order_acquire);
+            if (v != 0)
+                return v;
+
+            const auto n = (std::uint64_t) (std::uint32_t) juce::jmax (0, audio.getNumSamples());
+            return n;                                  // start 0 (high 32 bits), end n (low 32 bits)
+        }
+
+        /** Sets the physical trim window [startSample, endSample) (clamped, at least one sample). */
+        void setTrimRange (int startSample, int endSample) noexcept
+        {
+            const int n = audio.getNumSamples();
+            if (n <= 0)
+            {
+                trimRange.store (0, std::memory_order_release);
+                return;
+            }
+
+            const int s = juce::jlimit (0, n - 1, startSample);
+            const int e = juce::jlimit (s + 1, n, endSample);
+
+            if (s == 0 && e == n)
+            {
+                trimRange.store (0, std::memory_order_release);   // whole sample (canonical zero)
+                return;
+            }
+
+            trimRange.store (((std::uint64_t) (std::uint32_t) s << 32) | (std::uint64_t) (std::uint32_t) e,
+                             std::memory_order_release);
+        }
+
+        void resetTrimRange() noexcept { trimRange.store (0, std::memory_order_release); }
+
+        int getTrimStart() const noexcept  { return (int) (getTrimRangePacked() >> 32); }
+        int getTrimEnd() const noexcept    { return (int) (getTrimRangePacked() & 0xffffffffull); }
+        int getTrimLength() const noexcept { return juce::jmax (0, getTrimEnd() - getTrimStart()); }
+
+        /** Pointer to sample 0 of the trimmed sample (i.e. the full audio at trimStart). */
+        const float* getTrimmedReadPointer (int channel) const noexcept
+        {
+            return audio.getReadPointer (channel) + getTrimStart();
+        }
+
+        /** Duration of the (trimmed) sample: what the waveform shows and what is played. */
         double lengthSeconds() const noexcept
+        {
+            return sourceSampleRate > 0.0 ? (double) getTrimLength() / sourceSampleRate : 0.0;
+        }
+
+        double fullLengthSeconds() const noexcept
         {
             return sourceSampleRate > 0.0 ? (double) audio.getNumSamples() / sourceSampleRate : 0.0;
         }
@@ -84,21 +167,30 @@ namespace shotsampler
         float end   = 1.0f;
     };
 
+    /** Sample window [start, end) of the audible part inside the full audio. */
+    struct TrimSampleRange
+    {
+        int start = 0;
+        int end = 0;
+    };
+
     /**
         Automatic trim: finds the audible part of an asset (leading and trailing near-silence removed).
         A sample counts as audible when either channel reaches 'relThresholdDb' below the asset peak
-        (with an absolute -100 dBFS floor, so silent assets stay whole). A tiny margin is kept on both
-        sides so slow attacks and decay tails are never clipped. Runs on the message thread only.
+        (with an absolute -100 dBFS floor, so silent assets stay whole). The Trim knob maps its
+        percentage to 'relThresholdDb' through trimThresholdDb: 50 % = -60 dB (classic auto-trim),
+        higher values also remove quieter noise floors and tails (100 % = -24 dB). A tiny margin is
+        kept on both sides so slow attacks and decays are not clipped. This always scans the full
+        decoded audio, never a previous trim window. Runs on the message thread only.
     */
-    inline TrimRegion computeAutoTrim (const SampleAsset& asset,
-                                       float relThresholdDb = -60.0f, double marginMs = 2.0) noexcept
+    inline TrimSampleRange computeAutoTrimSamples (const SampleAsset& asset,
+                                                   float relThresholdDb = -60.0f, double marginMs = 2.0) noexcept
     {
-        TrimRegion r;
-
         const int numChannels = asset.audio.getNumChannels();
         const int n = asset.audio.getNumSamples();
+        TrimSampleRange out { 0, juce::jmax (0, n) };
         if (n <= 1 || numChannels <= 0)
-            return r;
+            return out;
 
         const float* L = asset.audio.getReadPointer (0);
         const float* R = numChannels > 1 ? asset.audio.getReadPointer (1) : L;
@@ -114,7 +206,7 @@ namespace shotsampler
 
         const float floorAmp = 1.0e-5f;   // -100 dBFS
         if (peak < floorAmp)
-            return r;                     // silent asset: leave it whole
+            return out;                   // silent asset: leave it whole
 
         const float threshold = juce::jmax (peak * std::pow (10.0f, relThresholdDb / 20.0f), floorAmp);
 
@@ -122,7 +214,7 @@ namespace shotsampler
         while (first < n && levelAt (first) < threshold)
             ++first;
         if (first >= n)
-            return r;
+            return out;
 
         int last = n - 1;
         while (last > first && levelAt (last) < threshold)
@@ -131,11 +223,23 @@ namespace shotsampler
         const double sr = asset.sourceSampleRate > 0.0 ? asset.sourceSampleRate : 44100.0;
         const int margin = (int) std::llround (marginMs * 0.001 * sr);
 
-        const int s0 = juce::jlimit (0, n - 1, first - margin);
-        const int s1 = juce::jlimit (s0 + 1, n, last + 1 + margin);
+        out.start = juce::jlimit (0, n - 1, first - margin);
+        out.end   = juce::jlimit (out.start + 1, n, last + 1 + margin);
+        return out;
+    }
 
-        r.start = (float) ((double) s0 / (double) n);
-        r.end   = (float) ((double) s1 / (double) n);
+    /** Same as computeAutoTrimSamples but normalised to [0, 1] over the full decoded audio. */
+    inline TrimRegion computeAutoTrim (const SampleAsset& asset,
+                                       float relThresholdDb = -60.0f, double marginMs = 2.0) noexcept
+    {
+        TrimRegion r;
+        const int n = asset.audio.getNumSamples();
+        if (n <= 0)
+            return r;
+
+        const TrimSampleRange s = computeAutoTrimSamples (asset, relThresholdDb, marginMs);
+        r.start = (float) ((double) s.start / (double) n);
+        r.end   = (float) ((double) s.end / (double) n);
         return r;
     }
 

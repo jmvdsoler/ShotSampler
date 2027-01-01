@@ -54,9 +54,8 @@ ShotSamplerEditor::ShotSamplerEditor (ShotSamplerAudioProcessor& processor)
     addAndMakeVisible (pitchKnob);
     addAndMakeVisible (centsKnob);
     addAndMakeVisible (timeKnob);
-    addAndMakeVisible (trimExtraKnob);
+    addAndMakeVisible (trimKnob);
     addAndMakeVisible (modeSwitch);
-    addAndMakeVisible (trimSwitch);
     addAndMakeVisible (reverseSwitch);
     addAndMakeVisible (gateSwitch);
 
@@ -112,7 +111,9 @@ void ShotSamplerEditor::configureSampleControls()
     centsKnob.valueFormatter = [] (double v) { return formatSignedInt (v, "ct"); };
 
     timeKnob.configure ("Time", 50.0, 200.0, 100.0, 1.0, 0, "%", theme::accent);
-    trimExtraKnob.configure ("Trim extra", 0.0, shotsampler::kTrimExtraMaxMs, 0.0, 1.0, 0, "ms", theme::accent);
+    // Single Trim knob, like FL Studio's Sampler TRIM: 0 % = no trim (full sample), 50 % = classic
+    // automatic trim (-60 dB), 100 % = most aggressive (-24 dB). It cuts the sample itself.
+    trimKnob.configure ("Trim", 0.0, shotsampler::kTrimMaxPct, shotsampler::kTrimDefaultPct, 1.0, 0, "%", theme::accent);
 }
 
 void ShotSamplerEditor::wireCallbacks()
@@ -185,14 +186,20 @@ void ShotSamplerEditor::wireCallbacks()
         withSelectedSlot ([v] (shotsampler::SampleSlot& s) { s.params.timePct.store ((float) v, std::memory_order_relaxed); });
     };
 
-    trimExtraKnob.onValueChange = [this] (double v)
+    trimKnob.onValueChange = [this] (double v)
     {
         const int ui = selectedUiIndex();
         if (ui >= 0)
         {
-            eng.setSlotTrimExtra (ui, (float) v);
-            waveform.refresh();     // Start/End markers move with the extra cut
+            eng.setSlotTrim (ui, (float) v);
+            waveform.refresh();     // waveform recomputed over the trimmed sample; Start/End do not move
             listPanel.refresh();
+            if ((int) std::lround (v) == 0)
+                showStatus (theme::u8 ("Trim 0 %: sample completo (sin recorte)"), false);
+            else
+                showStatus (theme::u8 ("Trim ") + juce::String ((int) std::lround (v))
+                                + theme::u8 (" %: umbral ") + formatDb ((double) shotsampler::trimThresholdDb ((float) v))
+                                + theme::u8 (" (recorte f\u00EDsico del sample)"), false);
             proc.updateHostDisplay();
         }
     };
@@ -202,21 +209,6 @@ void ShotSamplerEditor::wireCallbacks()
         withSelectedSlot ([idx] (shotsampler::SampleSlot& s) { s.params.mode.store (idx, std::memory_order_relaxed); });
         updateTimeKnobState();
         listPanel.refresh();
-    };
-
-    trimSwitch.onChange = [this] (bool on)
-    {
-        const int ui = selectedUiIndex();
-        if (ui >= 0)
-        {
-            eng.setSlotTrim (ui, on);
-            updateTrimExtraKnobState();   // Trim extra only works while Trim is ON
-            waveform.refresh();     // Start/End markers move to the trimmed region (or back to full)
-            listPanel.refresh();
-            showStatus (on ? theme::u8 ("Trim activado: silencio recortado autom\u00E1ticamente")
-                           : theme::u8 ("Trim desactivado: se reproduce el sample completo"), false);
-            proc.updateHostDisplay();
-        }
     };
 
     reverseSwitch.onChange = [this] (bool on)
@@ -289,13 +281,6 @@ void ShotSamplerEditor::updateFadeRndKnobState()
     fadeRandomCurveKnob.setControlEnabled (eng.globals.fadeRandomMs.load() > 0.0f);
 }
 
-void ShotSamplerEditor::updateTrimExtraKnobState()
-{
-    // "Trim extra" is part of the automatic trim: only usable with a selected sample whose Trim is ON.
-    const bool has = selectedId >= 0 && eng.isSlotInUse (selectedId);
-    trimExtraKnob.setControlEnabled (has && eng.slotById (selectedId).params.trim.load());
-}
-
 void ShotSamplerEditor::setSampleAccent (juce::Colour c)
 {
     gainKnob.setAccent (c);
@@ -303,9 +288,8 @@ void ShotSamplerEditor::setSampleAccent (juce::Colour c)
     pitchKnob.setAccent (c);
     centsKnob.setAccent (c);
     timeKnob.setAccent (c);
-    trimExtraKnob.setAccent (c);
+    trimKnob.setAccent (c);
     modeSwitch.setAccent (c);
-    trimSwitch.setAccent (c);
     reverseSwitch.setAccent (c);
     gateSwitch.setAccent (c);
 }
@@ -344,9 +328,8 @@ void ShotSamplerEditor::syncSampleControls()
         pitchKnob.setValue (s.params.semis.load(), false);
         centsKnob.setValue (s.params.cents.load(), false);
         timeKnob.setValue (s.params.timePct.load(), false);
-        trimExtraKnob.setValue (s.params.trimExtraMs.load(), false);
+        trimKnob.setValue (s.params.trimPct.load(), false);
         modeSwitch.setIndex (s.params.mode.load(), false);
-        trimSwitch.setState (s.params.trim.load(), false);
         reverseSwitch.setState (s.params.reverse.load(), false);
         gateSwitch.setState (s.params.gate.load(), false);
 
@@ -354,12 +337,11 @@ void ShotSamplerEditor::syncSampleControls()
         panKnob.setControlEnabled (true);
         pitchKnob.setControlEnabled (true);
         centsKnob.setControlEnabled (true);
+        trimKnob.setControlEnabled (true);
         modeSwitch.setControlEnabled (true);
-        trimSwitch.setControlEnabled (true);
         reverseSwitch.setControlEnabled (true);
         gateSwitch.setControlEnabled (true);
         updateTimeKnobState();
-        updateTrimExtraKnobState();
     }
     else
     {
@@ -370,9 +352,8 @@ void ShotSamplerEditor::syncSampleControls()
         pitchKnob.setValue (0.0, false);
         centsKnob.setValue (0.0, false);
         timeKnob.setValue (100.0, false);
-        trimExtraKnob.setValue (0.0, false);
+        trimKnob.setValue (shotsampler::kTrimDefaultPct, false);   // Trim 50 % by default
         modeSwitch.setIndex (0, false);
-        trimSwitch.setState (true, false);      // Trim is ON by default
         reverseSwitch.setState (false, false);
         gateSwitch.setState (false, false);
 
@@ -381,9 +362,8 @@ void ShotSamplerEditor::syncSampleControls()
         pitchKnob.setControlEnabled (false);
         centsKnob.setControlEnabled (false);
         timeKnob.setControlEnabled (false);
-        trimExtraKnob.setControlEnabled (false);
+        trimKnob.setControlEnabled (false);
         modeSwitch.setControlEnabled (false);
-        trimSwitch.setControlEnabled (false);
         reverseSwitch.setControlEnabled (false);
         gateSwitch.setControlEnabled (false);
     }
@@ -827,7 +807,7 @@ namespace
     constexpr int kPad = 12;
     constexpr int kStatusH = 22;
 
-    // Sample panel: 6 knobs on the left (Ganancia, Pan, Pitch, Cents, Time, Trim extra) and the
+    // Sample panel: 6 knobs on the left (Ganancia, Pan, Pitch, Cents, Time, Trim) and the
     // mode + switches column on the right (fits the 636 px minimum width of the panel).
     constexpr int kSampleRightX = 438;
     constexpr int kSampleRightW = 190;
@@ -889,13 +869,12 @@ void ShotSamplerEditor::resized()
     pitchKnob.setBounds     (sp.getX() + 150, sp.getY() + 8, 68, 96);
     centsKnob.setBounds     (sp.getX() + 220, sp.getY() + 8, 68, 96);
     timeKnob.setBounds      (sp.getX() + 290, sp.getY() + 8, 68, 96);
-    trimExtraKnob.setBounds (sp.getX() + 360, sp.getY() + 8, 68, 96);
+    trimKnob.setBounds      (sp.getX() + 360, sp.getY() + 8, 68, 96);
 
     const int rx = sp.getX() + kSampleRightX;
     modeSwitch.setBounds    (rx, sp.getY() + 15, kSampleRightW, 26);
-    trimSwitch.setBounds    (rx, sp.getY() + 45, kSampleRightW, 20);
-    reverseSwitch.setBounds (rx, sp.getY() + 67, kSampleRightW, 20);
-    gateSwitch.setBounds    (rx, sp.getY() + 89, kSampleRightW, 20);
+    reverseSwitch.setBounds (rx, sp.getY() + 52, kSampleRightW, 20);
+    gateSwitch.setBounds    (rx, sp.getY() + 78, kSampleRightW, 20);
 }
 
 // ================================================================================================
@@ -959,7 +938,7 @@ void ShotSamplerEditor::paint (juce::Graphics& g)
         g.setFont (theme::font (10.0f));
         const juce::String hints =
             theme::u8 ("C5 = pitch original: el pitch sigue la nota MIDI. En Resample cambia el pitch y la duraci\u00F3n; en Stretch cambia el pitch manteniendo la duraci\u00F3n (Time 50\u2013200 %, solo en Stretch).\n"
-                       "Trim (activado por defecto): recorta autom\u00E1ticamente el silencio del inicio y del final al cargar cada sample; desact\u00EDvalo para reproducir el sample completo. Trim extra quita X ms adicionales del inicio y del final (solo con Trim activado); los tiradores de la onda ajustan el recorte a mano.\n"
+                       "Trim (0\u2013100 %, por defecto 50 %): recorta f\u00EDsicamente el sample quitando el silencio del inicio y del final, como el TRIM de FL Studio: 0 % = sample completo; 50 % = umbral \u221260 dB (recorte autom\u00E1tico); 100 % = m\u00E1s agresivo (\u221224 dB). La onda se recalcula sobre el sample recortado y los tiradores de inicio/fin quedan en sus extremos; arr\u00E1stralos para recortar a mano.\n"
                        "Inicio RND: cada disparo empieza entre 0 y X ms m\u00E1s adelante que el tirador de inicio, al azar. Fade RND: los \u00FAltimos 0\u2013X ms antes del final hacen un fade-out de duraci\u00F3n aleatoria en cada disparo (zonas rayadas en la onda). Curva RND (0 % = coseno suave; m\u00E1s % = fade m\u00E1s pronunciado) define su forma y solo se activa con Fade RND mayor que 0.\n"
                        "Clic en un sample: seleccionar y escuchar. Arrastra una fila para reordenar la lista (orden manual). Clic derecho: reemplazar archivo, reiniciar par\u00E1metros, eliminar o volver a ordenar por nombre.");
         g.drawFittedText (hints, juce::Rectangle<int> (sp.getX() + 16, sp.getY() + 114, sp.getWidth() - 32, sp.getHeight() - 120),

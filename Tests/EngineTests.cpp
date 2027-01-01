@@ -908,8 +908,8 @@ static void testSaveLoad()
     p.mode.store (1);
     p.reverse.store (true);
     p.gate.store (true);
-    p.trim.store (false);
-    a.slotAt (1).params.trimExtraMs.store (12.5f);
+    p.trimPct.store (25.0f);
+    a.slotAt (1).params.trimPct.store (12.5f);
 
     const juce::MemoryBlock state = a.saveState();
     CHECK (state.getSize() > 1000);
@@ -925,6 +925,7 @@ static void testSaveLoad()
     CHECK (b.getNumSlots() == 2);
     CHECK (b.slotAt (0).fileName == "a_alpha.wav");
     CHECK (b.slotAt (1).fileName == "b_zeta.wav");
+    CHECK (b.slotAt (0).params.start.load() == 0.1f);
     CHECK (b.slotAt (0).filePath == a.slotAt (0).filePath);
     CHECK (b.slotAt (0).colourArgb == a.slotAt (0).colourArgb);
     CHECK (b.slotAt (1).colourArgb == a.slotAt (1).colourArgb);
@@ -952,14 +953,12 @@ static void testSaveLoad()
     CHECK (q.mode.load() == 1);
     CHECK (q.reverse.load() == true);
     CHECK (q.gate.load() == true);
-    CHECK (q.trim.load() == false);                          // Trim flag round-trips (state v5)
-    CHECK_NEAR (q.trimExtraMs.load(), 0.0, 1e-6);
+    CHECK_NEAR (q.trimPct.load(), 25.0, 1e-5);               // Trim knob round-trips (state v8)
 
-    // untouched slot keeps defaults (Trim ON by default); its Trim extra value round-trips (state v6)
+    // untouched slot keeps defaults; its Trim knob value round-trips too
     CHECK_NEAR (b.slotAt (1).params.gainDb.load(), 0.0, 1e-6);
     CHECK (b.slotAt (1).params.mode.load() == 0);
-    CHECK (b.slotAt (1).params.trim.load() == true);
-    CHECK_NEAR (b.slotAt (1).params.trimExtraMs.load(), 12.5, 1e-4);
+    CHECK_NEAR (b.slotAt (1).params.trimPct.load(), 12.5, 1e-4);
 
     // decoded audio identical
     const auto& srcA = a.slotAt (0).owner->audio;
@@ -1200,16 +1199,18 @@ static juce::MemoryBlock makeOldState (int version, float startRandomMs)
     if (version >= 2) os.writeFloat (startRandomMs);
     if (version >= 3) os.writeFloat (0.0f);
     if (version >= 4) os.writeBool (false);
-    if (version >= 6) os.writeFloat (0.0f);   // fadeRandomCurve (v6)
+    if (version >= 6) os.writeFloat (0.0f);   // fadeRandomCurve (v6+; v7 has the same global layout)
     os.writeInt (0);            // no slots
     return block;
 }
 
 static void testStateV1Compatibility()
 {
-    gCurrentTest = "state v1-v5 compatibility";
+    gCurrentTest = "state v1-v7 compatibility";
 
-    for (int version = 1; version <= 5; ++version)
+    // Global-only states: v1..v7 load with the defaults of every field introduced later.
+    // (v7 only existed briefly before the single Trim knob; its layout matches v6.)
+    for (int version = 1; version <= 7; ++version)
     {
         const juce::MemoryBlock block = makeOldState (version, 123.0f);
 
@@ -1235,56 +1236,65 @@ static void testStateV1Compatibility()
         CHECK (! e.isManualOrder());                             // manual order flag only exists since v4
     }
 
-    // A v4/v5 project with one slot: loads with Trim ON (default or stored) and keeps its saved region.
-    // v5 adds the per-slot Trim flag; v6 fields (Trim extra, Fade RND curve) default to 0.
-    for (int version : { 4, 5 })
+    // A v4..v7 project with one slot. Old versions applied Trim to the Start/End markers over the
+    // full sample (start 0.15, end 0.85 here); on load that playable region is migrated into the
+    // sample's physical trim window (playback stays identical) and the handles become 0..1.
+    // v5 adds the per-slot Trim flag; v6/v7 add Fade RND curve and an old trim-extra float (ignored).
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
+                         .getChildFile ("ShotSamplerStateOld_" + juce::String::toHexString (juce::Time::currentTimeMillis()));
+    dir.createDirectory();
+    const auto f = dir.getChildFile ("old.wav");
+    CHECK (writeWav (f, 48000.0, 2, 0.5, [] (int, double t) { return (t >= 0.2 && t < 0.4) ? 0.5f : 0.0f; }));
+
+    juce::MemoryBlock bytes;
+    CHECK (f.loadFileAsData (bytes));
+
+    auto makeLegacySlotState = [&] (int version, bool trimOn)
     {
-        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                             .getChildFile ("ShotSamplerStateV" + juce::String (version) + "_" + juce::String::toHexString (juce::Time::currentTimeMillis()));
-        dir.createDirectory();
-        const auto f = dir.getChildFile ("old.wav");
-        CHECK (writeWav (f, 48000.0, 2, 0.5, [] (int, double t) { return (t >= 0.2 && t < 0.4) ? 0.5f : 0.0f; }));
-
-        juce::MemoryBlock bytes;
-        CHECK (f.loadFileAsData (bytes));
-
         juce::MemoryBlock block;
-        {
-            juce::MemoryOutputStream os (block, false);
-            os.writeInt (0x5348534D);   // magic 'SHSM'
-            os.writeInt (version);
-            os.writeBool (false);       // random
-            os.writeBool (false);       // allow repeat
-            os.writeBool (true);        // fade enabled
-            os.writeFloat (30.0f);
-            os.writeFloat (80.0f);
-            os.writeFloat (10.0f);
-            os.writeFloat (70.0f);
-            os.writeFloat (0.0f);
-            os.writeFloat (0.0f);       // startRandomMs (v2)
-            os.writeFloat (0.0f);       // fadeRandomMs (v3)
-            os.writeBool (false);       // manualOrder (v4)
-            os.writeInt (1);            // one slot
+        juce::MemoryOutputStream os (block, false);
+        os.writeInt (0x5348534D);   // magic 'SHSM'
+        os.writeInt (version);
+        os.writeBool (false);       // random
+        os.writeBool (false);       // allow repeat
+        os.writeBool (true);        // fade enabled
+        os.writeFloat (30.0f);
+        os.writeFloat (80.0f);
+        os.writeFloat (10.0f);
+        os.writeFloat (70.0f);
+        os.writeFloat (0.0f);
+        os.writeFloat (0.0f);       // startRandomMs (v2)
+        os.writeFloat (0.0f);       // fadeRandomMs (v3)
+        os.writeBool (false);       // manualOrder (v4)
+        if (version >= 6)
+            os.writeFloat (0.0f);   // fadeRandomCurve (v6)
+        os.writeInt (1);            // one slot
 
-            os.writeString ("old.wav");
-            os.writeString (f.getFullPathName());
-            os.writeInt ((int) 0xFF112233u);
-            os.writeFloat (0.0f);       // gain
-            os.writeFloat (0.0f);       // pan
-            os.writeFloat (0.0f);       // semis
-            os.writeFloat (0.0f);       // cents
-            os.writeFloat (100.0f);     // time
-            os.writeFloat (0.15f);      // start
-            os.writeFloat (0.85f);      // end
-            os.writeInt (0);            // mode
-            os.writeBool (false);       // reverse
-            os.writeBool (false);       // gate
-            if (version >= 5)
-                os.writeBool (true);    // trim flag (v5)
-            // v4 has no trim flag; neither version has the v6 fields
-            os.writeInt ((int) bytes.getSize());
-            os.write (bytes.getData(), bytes.getSize());
-        }
+        os.writeString ("old.wav");
+        os.writeString (f.getFullPathName());
+        os.writeInt ((int) 0xFF112233u);
+        os.writeFloat (0.0f);       // gain
+        os.writeFloat (0.0f);       // pan
+        os.writeFloat (0.0f);       // semis
+        os.writeFloat (0.0f);       // cents
+        os.writeFloat (100.0f);     // time
+        os.writeFloat (0.15f);      // start
+        os.writeFloat (0.85f);      // end
+        os.writeInt (0);            // mode
+        os.writeBool (false);       // reverse
+        os.writeBool (false);       // gate
+        if (version >= 5)
+            os.writeBool (trimOn);  // trim flag (v5)
+        if (version >= 6)
+            os.writeFloat (35.0f);  // v6 trimExtraMs / v7 trimExtraPct (ignored: superseded by trimPct)
+        os.writeInt ((int) bytes.getSize());
+        os.write (bytes.getData(), bytes.getSize());
+        return block;
+    };
+
+    for (int version : { 4, 5, 6, 7 })
+    {
+        const juce::MemoryBlock block = makeLegacySlotState (version, true);
 
         auto ePtr = std::make_unique<Engine>();
         Engine& e = *ePtr;
@@ -1295,17 +1305,51 @@ static void testStateV1Compatibility()
         if (e.getNumSlots() == 1)
         {
             const auto& p = e.slotAt (0).params;
-            CHECK (p.trim.load() == true);              // default ON for older projects
-            CHECK_NEAR (p.trimExtraMs.load(), 0.0, 1e-6);
+            const auto* asset = e.slotAt (0).owner.get();
+            CHECK (asset != nullptr);
+            if (asset != nullptr)
+            {
+                CHECK (asset->getFullNumSamples() == 24000);
+                CHECK (asset->getTrimStart() == 3600);      // 0.15 * 24000 (old Start marker)
+                CHECK (asset->getTrimEnd()   == 20400);     // 0.85 * 24000 (old End marker)
+                CHECK_NEAR (asset->lengthSeconds(), 0.35, 1e-4);   // same playable region as before
+            }
+            CHECK_NEAR (p.trimPct.load(), kTrimDefaultPct, 1e-6);   // old Trim ON -> default 50 % knob
+            CHECK_NEAR (p.start.load(), 0.0, 1e-6);     // handles at the ends of the physically cut sample
+            CHECK_NEAR (p.end.load(), 1.0, 1e-6);
             CHECK_NEAR (e.globals.fadeRandomCurve.load(), 0.0, 1e-6);
-            CHECK_NEAR (p.start.load(), 0.15, 1e-5);    // saved region untouched (no re-trim on load)
-            CHECK_NEAR (p.end.load(), 0.85, 1e-5);
-            CHECK (e.slotAt (0).owner != nullptr);
-            CHECK (e.slotAt (0).owner->audio.getNumSamples() == 24000);
         }
-
-        dir.deleteRecursively();
     }
+
+    // Old Trim OFF state (v6/v7): full sample kept, saved Start/End markers preserved, Trim knob at 0 %
+    for (int version : { 6, 7 })
+    {
+        const juce::MemoryBlock block = makeLegacySlotState (version, false);
+
+        auto ePtr = std::make_unique<Engine>();
+        Engine& e = *ePtr;
+        e.prepare (48000.0);
+        CHECK (e.loadState (block.getData(), block.getSize()));
+        CHECK (e.getNumSlots() == 1);
+
+        if (e.getNumSlots() == 1)
+        {
+            const auto& p = e.slotAt (0).params;
+            const auto* asset = e.slotAt (0).owner.get();
+            CHECK (asset != nullptr);
+            if (asset != nullptr)
+            {
+                CHECK (asset->getTrimStart() == 0);
+                CHECK (asset->getTrimEnd() == 24000);
+                CHECK_NEAR (asset->lengthSeconds(), 0.5, 1e-6);
+            }
+            CHECK_NEAR (p.trimPct.load(), 0.0, 1e-6);
+            CHECK_NEAR (p.start.load(), 0.15, 1e-5);
+            CHECK_NEAR (p.end.load(), 0.85, 1e-5);
+        }
+    }
+
+    dir.deleteRecursively();
 
     // future versions are rejected
     juce::MemoryBlock block = makeOldState (1, 0.0f);
@@ -1703,7 +1747,7 @@ static void testFadeRandomizer()
 
 static void testAutoTrim()
 {
-    gCurrentTest = "auto-trim (Trim switch)";
+    gCurrentTest = "Trim (physical cut, FL-style)";
 
     // 1 s asset: lead silence, DC body, tail silence (all times in seconds)
     auto padded = [] (float level, double lead, double body, double tail)
@@ -1714,12 +1758,16 @@ static void testAutoTrim()
         });
     };
 
-    // ---------- computeAutoTrim directly ----------
+    // ---------- computeAutoTrimSamples / computeAutoTrim directly ----------
     {
         auto a = padded (0.5f, 0.30, 0.40, 0.30);
         const TrimRegion r = computeAutoTrim (*a);
         CHECK_NEAR (r.start, 0.30 - 0.002, 0.0002);    // 2 ms pre-roll margin
         CHECK_NEAR (r.end,   0.70 + 0.002, 0.0002);    // 2 ms post-roll margin
+
+        const TrimSampleRange s = computeAutoTrimSamples (*a);
+        CHECK (s.start == 14304);                      // (0.30 - 0.002) * 48000
+        CHECK (s.end   == 33696);                      // (0.70 + 0.002) * 48000
     }
 
     // silent asset stays whole
@@ -1760,42 +1808,61 @@ static void testAutoTrim()
         CHECK (r.end   > 0.740f && r.end   < 0.760f);
     }
 
-    // ---------- every loaded sample is trimmed by default (Trim ON) ----------
+    // ---------- every loaded sample is physically trimmed by default (Trim 50 % = -60 dB) ----------
     {
         Rig rig;
-        rig.engine.addAsset (padded (0.5f, 0.30, 0.20, 0.50));
-        rig.engine.addAsset (padded (0.5f, 0.10, 0.30, 0.10));
+        rig.engine.addAsset (padded (0.5f, 0.30, 0.20, 0.50));   // 1.0 s file: tone 0.30..0.50
+        rig.engine.addAsset (padded (0.5f, 0.10, 0.30, 0.10));   // 0.5 s file: tone 0.10..0.40
         rig.engine.addAsset (dcAsset ("Full", 0.5f, 0.5));
 
         CHECK (rig.engine.getNumSlots() == 3);
         if (rig.engine.getNumSlots() == 3)
         {
             for (int i = 0; i < 3; ++i)
-                CHECK (rig.engine.slotAt (i).params.trim.load() == true);
+            {
+                CHECK_NEAR (rig.engine.slotAt (i).params.trimPct.load(), kTrimDefaultPct, 1e-6);
+                // Start/End are never moved by the trim: they stay at the ends of the cut sample.
+                CHECK_NEAR (rig.engine.slotAt (i).params.start.load(), 0.0, 1e-6);
+                CHECK_NEAR (rig.engine.slotAt (i).params.end.load(), 1.0, 1e-6);
+            }
 
             // order: "Full" first, then the two "Padded" in insertion order
             CHECK (rig.engine.slotAt (0).fileName == "Full");
-            CHECK_NEAR (rig.engine.slotAt (0).params.start.load(), 0.0, 1e-6);
-            CHECK_NEAR (rig.engine.slotAt (0).params.end.load(), 1.0, 1e-6);
+            const auto* full = rig.engine.slotAt (0).owner.get();
+            CHECK (full->getTrimStart() == 0 && full->getTrimEnd() == 24000);
+            CHECK_NEAR (full->lengthSeconds(), 0.5, 1e-6);
 
-            CHECK_NEAR (rig.engine.slotAt (1).params.start.load(), 0.30 - 0.002, 0.0005);
-            CHECK_NEAR (rig.engine.slotAt (1).params.end.load(),   0.50 + 0.002, 0.0005);
+            // slot 1: 1 s file -> physically cut to 0.298..0.502 s (204 ms)
+            const auto* a1 = rig.engine.slotAt (1).owner.get();
+            CHECK (a1->getFullNumSamples() == 48000);
+            CHECK (a1->getTrimStart() == 14304);
+            CHECK (a1->getTrimEnd()   == 24096);
+            CHECK_NEAR (a1->lengthSeconds(), 0.204, 1e-4);
 
-            // this asset is 0.5 s long: normalised over 0.5 s
-            CHECK_NEAR (rig.engine.slotAt (2).params.start.load(), (0.10 - 0.002) / 0.5, 0.0005);
-            CHECK_NEAR (rig.engine.slotAt (2).params.end.load(),   (0.40 + 0.002) / 0.5, 0.0005);
+            // slot 2: 0.5 s file -> physically cut to 0.098..0.402 s (304 ms)
+            const auto* a2 = rig.engine.slotAt (2).owner.get();
+            CHECK (a2->getFullNumSamples() == 24000);
+            CHECK (a2->getTrimStart() == 4704);
+            CHECK (a2->getTrimEnd()   == 19296);
+            CHECK_NEAR (a2->lengthSeconds(), 0.304, 1e-4);
         }
     }
 
-    // ---------- playback starts at the trimmed region; toggling Trim OFF restores the full sample ----------
+    // ---------- the sample is cut physically; Start/End stay at the ends; Trim 0 % restores everything ----------
     {
         Rig rig (48000.0, 64);
         rig.engine.globals.fadeEnabled.store (false);
-        rig.engine.addAsset (padded (0.5f, 0.50, 0.25, 0.25));     // 0.5 s of leading silence
+        rig.engine.addAsset (padded (0.5f, 0.50, 0.25, 0.25));     // 1 s file: 0.5 s silence + 0.25 s tone + 0.25 s silence
 
         auto& p = rig.engine.slotAt (0).params;
-        CHECK (p.trim.load() == true);
-        CHECK (p.start.load() > 0.49f && p.start.load() < 0.50f);
+        auto* asset = rig.engine.slotAt (0).owner.get();
+        CHECK_NEAR (p.trimPct.load(), 50.0, 1e-6);
+        CHECK_NEAR (p.start.load(), 0.0, 1e-6);                    // handles never move with the trim
+        CHECK_NEAR (p.end.load(), 1.0, 1e-6);
+        CHECK (asset->getFullNumSamples() == 48000);              // full decoded audio is preserved
+        CHECK (asset->getTrimStart() == 23904);                    // 0.498 s
+        CHECK (asset->getTrimEnd()   == 36096);                    // 0.752 s
+        CHECK_NEAR (asset->lengthSeconds(), 0.254, 1e-4);          // the sample itself is now 254 ms long
 
         rig.noteOn (0.0);
         rig.render (0.10);
@@ -1803,116 +1870,222 @@ static void testAutoTrim()
         CHECK_NEAR (rig.at (0.010) / kL, 0.5, 0.01);              // tone already playing at 10 ms
         CHECK_NEAR (rig.at (0.050) / kL, 0.5, 0.01);
 
-        // Trim OFF: region back to the full asset (leading/trailing silence included again)
-        rig.engine.setSlotTrim (0, false);
-        CHECK (p.trim.load() == false);
+        // Trim 0 %: no trim, the full sample (leading + trailing silence) is back; handles still at 0..1
+        rig.engine.setSlotTrim (0, 0.0f);
+        CHECK_NEAR (p.trimPct.load(), 0.0, 1e-6);
+        CHECK (asset->getTrimStart() == 0 && asset->getTrimEnd() == 48000);
+        CHECK_NEAR (asset->lengthSeconds(), 1.0, 1e-6);
         CHECK_NEAR (p.start.load(), 0.0, 1e-6);
         CHECK_NEAR (p.end.load(), 1.0, 1e-6);
 
         Rig rigOff (48000.0, 64);
         rigOff.engine.globals.fadeEnabled.store (false);
         rigOff.engine.addAsset (padded (0.5f, 0.50, 0.25, 0.25));
-        rigOff.engine.setSlotTrim (0, false);
+        rigOff.engine.setSlotTrim (0, 0.0f);
         rigOff.noteOn (0.0);
         rigOff.render (0.60);
         CHECK_NEAR (rigOff.at (0.40), 0.0, 1e-4);                  // still in the leading silence
         CHECK_NEAR (rigOff.at (0.51) / kL, 0.5, 0.01);             // tone starts at 0.50 s
         CHECK_NEAR (rigOff.at (0.60) / kL, 0.5, 0.01);
 
-        // Trim ON again: auto-trim region is recomputed
-        rigOff.engine.setSlotTrim (0, true);
+        // Trim 50 % again: the sample is cut physically again; Start/End still 0..1
+        rigOff.engine.setSlotTrim (0, kTrimDefaultPct);
         const auto& po = rigOff.engine.slotAt (0).params;
-        CHECK (po.trim.load() == true);
-        CHECK (po.start.load() > 0.49f && po.start.load() < 0.50f);
-        CHECK (po.end.load() > 0.74f && po.end.load() < 0.76f);
+        const auto* ao = rigOff.engine.slotAt (0).owner.get();
+        CHECK_NEAR (po.trimPct.load(), 50.0, 1e-6);
+        CHECK_NEAR (po.start.load(), 0.0, 1e-6);
+        CHECK_NEAR (po.end.load(), 1.0, 1e-6);
+        CHECK (ao->getTrimStart() == 23904 && ao->getTrimEnd() == 36096);
+        CHECK_NEAR (ao->lengthSeconds(), 0.254, 1e-4);
 
-        // the trimmed region can still be edited by hand afterwards (Trim stays ON)
+        // Manual Start/End handles over the cut sample are kept when the Trim knob is moved (the knob
+        // cuts the sample underneath, the handles themselves do not move).
         rigOff.engine.slotAt (0).params.start.store (0.2f);
-        CHECK (rigOff.engine.slotAt (0).params.start.load() == 0.2f);
+        rigOff.engine.slotAt (0).params.end.store (0.8f);
+        rigOff.engine.setSlotTrim (0, 80.0f);                      // -38.4 dB: the digital-silence padding is cut the same
+        CHECK_NEAR (po.trimPct.load(), 80.0, 1e-6);
+        CHECK_NEAR (po.start.load(), 0.2f, 1e-6);
+        CHECK_NEAR (po.end.load(), 0.8f, 1e-6);
+        CHECK (ao->getTrimStart() == 23904 && ao->getTrimEnd() == 36096);
+
+        // and playback of the trimmed sample honours those manual handles (20 %..80 % of 254 ms = 152 ms)
+        rigOff.noteOn (1.0);
+        rigOff.render (1.40);
+        const size_t from = (size_t) std::llround (1.0 * rigOff.sr);
+        double played = 0.0;
+        for (size_t i = rigOff.L.size(); i-- > from; )
+        {
+            if (std::abs (rigOff.L[i]) > 1.0e-3f)
+            {
+                played = (double) (i + 1) / rigOff.sr - 1.0;
+                break;
+            }
+        }
+        CHECK (played > 0.148 && played < 0.158);
     }
 
-    // ---------- "Reiniciar parámetros" returns to the defaults, Trim ON included ----------
+    // ---------- "Reiniciar parámetros" returns to the defaults, Trim 50 % included ----------
     {
         auto ePtr = std::make_unique<Engine>();
         Engine& e = *ePtr;
         e.prepare (48000.0);
-        e.addAsset (padded (0.5f, 0.30, 0.30, 0.40));
+        e.addAsset (padded (0.5f, 0.30, 0.30, 0.40));             // 1 s file: tone 0.30..0.60
         auto& p = e.slotAt (0).params;
+        const auto* asset = e.slotAt (0).owner.get();
 
-        e.setSlotTrim (0, false);
+        e.setSlotTrim (0, 0.0f);
         p.gainDb.store (4.0f);
         p.start.store (0.1f);
-        e.setSlotTrimExtra (0, 15.0f);
-        CHECK_NEAR (p.trimExtraMs.load(), 15.0f, 1e-6);
+        p.end.store (0.9f);
+        CHECK_NEAR (p.trimPct.load(), 0.0, 1e-6);
+        CHECK (asset->getTrimStart() == 0 && asset->getTrimEnd() == 48000);
+
         e.resetSlotParams (0);
-        CHECK (p.trim.load() == true);
-        CHECK_NEAR (p.trimExtraMs.load(), 0.0, 1e-6);
+        CHECK_NEAR (p.trimPct.load(), kTrimDefaultPct, 1e-6);      // default 50 % (-60 dB)
         CHECK_NEAR (p.gainDb.load(), 0.0, 1e-6);
-        CHECK_NEAR (p.start.load(), 0.30 - 0.002, 0.0005);
-        CHECK_NEAR (p.end.load(),   0.60 + 0.002, 0.0005);
+        CHECK_NEAR (p.start.load(), 0.0, 1e-6);                    // handles back to the ends of the cut sample
+        CHECK_NEAR (p.end.load(), 1.0, 1e-6);
+        CHECK (asset->getTrimStart() == 14304);                    // 0.298 s
+        CHECK (asset->getTrimEnd()   == 28896);                    // 0.602 s
+        CHECK_NEAR (asset->lengthSeconds(), 0.304, 1e-4);
     }
 
-    // ---------- "Trim extra": extra cut from both ends, only while Trim is ON ----------
+    // ---------- single Trim knob: physically cuts the sample like FL Studio's TRIM ----------
     {
+        // Threshold mapping: 0 % = no trim; just above 0 % ~ -100 dB; 50 % (default) = -60 dB;
+        // 100 % = -24 dB relative to the peak (most aggressive).
+        CHECK_NEAR (trimThresholdDb (10.0f), -92.0, 1e-4);
+        CHECK_NEAR (trimThresholdDb (25.0f), -80.0, 1e-4);
+        CHECK_NEAR (trimThresholdDb (50.0f), -60.0, 1e-4);
+        CHECK_NEAR (trimThresholdDb (75.0f), -42.0, 1e-4);
+        CHECK_NEAR (trimThresholdDb (100.0f), -24.0, 1e-4);
+        CHECK_NEAR (trimThresholdDb (-10.0f), -100.0, 1e-4);     // clamped to 0..100 %
+        CHECK_NEAR (trimThresholdDb (250.0f), -24.0, 1e-4);
+
+        // 1 s file: a 0.25 s tone (peak 0.5) padded with constant low-level noise (0.004 = -41.9 dB
+        // below the peak). The default 50 % (-60 dB) keeps that noise floor, exactly like a real
+        // sample whose tail never reaches digital silence; raising the knob above ~76 % cuts it away.
+        auto noisyTone = makeAsset ("NoisyTone", 48000.0, 1.0, [] (int, double t)
+        {
+            if (t >= 0.50 && t < 0.75)
+                return 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * t);
+            return 0.004f;
+        });
+
+        // computeAutoTrim directly: at -40 dB (above the noise floor) only the tone + 2 ms margin remain.
+        const TrimRegion r = computeAutoTrim (*noisyTone, -40.0f);
+        CHECK_NEAR (r.start, 0.50 - 0.002, 0.0005);
+        CHECK_NEAR (r.end,   0.75 + 0.002, 0.0005);
+
+        // a decaying one-shot (exponential envelope, tau = 120 ms): at 100 % the quiet tail below
+        // -24 dB relative to the peak is trimmed away; the attack at the start is never delayed.
+        auto decay = makeAsset ("Decay", 48000.0, 1.0, [] (int, double t)
+        {
+            return (float) (std::exp (-t / 0.12) * std::sin (2.0 * juce::MathConstants<double>::pi * 100.0 * t));
+        });
+        const TrimRegion base = computeAutoTrim (*decay);
+        const TrimRegion loud  = computeAutoTrim (*decay, trimThresholdDb (100.0f));
+        CHECK (base.end > 0.80f && base.end < 0.86f);            // -60 dB tail kept almost whole
+        CHECK (loud.end > 0.30f && loud.end < 0.37f);            // -24 dB: only the loud part of the tail
+        CHECK (loud.end < base.end);
+        CHECK_NEAR (base.start, 0.0, 1e-6);
+        CHECK_NEAR (loud.start, 0.0, 1e-6);
+
+        // a silent asset stays whole at any threshold
+        auto silent = makeAsset ("Silent", 48000.0, 1.0, [] (int, double) { return 0.0f; });
+        const TrimRegion rSil = computeAutoTrim (*silent, trimThresholdDb (100.0f));
+        CHECK_NEAR (rSil.start, 0.0, 1e-6);
+        CHECK_NEAR (rSil.end, 1.0, 1e-6);
+
         Rig rig (48000.0, 64);
         rig.engine.globals.fadeEnabled.store (false);
-        rig.engine.addAsset (padded (0.5f, 0.50, 0.25, 0.25));     // 1 s file: 0.50..0.75 tone
+        rig.engine.addAsset (noisyTone);
         auto& p = rig.engine.slotAt (0).params;
+        auto* asset = rig.engine.slotAt (0).owner.get();
 
-        CHECK_NEAR (p.trimExtraMs.load(), 0.0, 1e-6);
-        CHECK_NEAR (p.start.load(), 0.498, 0.0005);
-        CHECK_NEAR (p.end.load(),   0.752, 0.0005);
-
-        // 10 ms extra: 10 ms later at the start and 10 ms earlier at the end
-        rig.engine.setSlotTrimExtra (0, 10.0f);
-        CHECK_NEAR (p.trimExtraMs.load(), 10.0, 1e-5);
-        CHECK_NEAR (p.start.load(), 0.508, 0.0005);
-        CHECK_NEAR (p.end.load(),   0.742, 0.0005);
-
-        // playback starts 10 ms into the auto region (already inside the tone, no silent pre-roll)
-        // and lasts 10 ms less at each end: 0.508..0.742 of the file = 234 ms from the trigger
-        rig.noteOn (0.0);
-        rig.render (0.80);
-        CHECK_NEAR (rig.at (0.002) / kL, 0.5, 0.01);
-        CHECK_NEAR (rig.at (0.020) / kL, 0.5, 0.01);
-        CHECK_NEAR (lastAudibleTime (rig.L, rig.sr), 0.234, 0.006);
-
-        // knob clamps to 0..100 ms
-        rig.engine.setSlotTrimExtra (0, 250.0f);
-        CHECK_NEAR (p.trimExtraMs.load(), 100.0, 1e-5);
-        CHECK_NEAR (p.start.load(), 0.598, 0.0005);
-        CHECK_NEAR (p.end.load(),   0.652, 0.0005);
-        rig.engine.setSlotTrimExtra (0, -5.0f);
-        CHECK_NEAR (p.trimExtraMs.load(), 0.0, 1e-5);
-        CHECK_NEAR (p.start.load(), 0.498, 0.0005);
-
-        // Trim OFF ignores Trim extra (full sample); Trim ON applies it again
-        rig.engine.setSlotTrimExtra (0, 10.0f);
-        rig.engine.setSlotTrim (0, false);
+        // Default Trim 50 % (-60 dB): the -41.9 dB noise floor is above the threshold -> whole file kept.
+        CHECK_NEAR (p.trimPct.load(), 50.0, 1e-6);
         CHECK_NEAR (p.start.load(), 0.0, 1e-6);
         CHECK_NEAR (p.end.load(), 1.0, 1e-6);
-        rig.engine.setSlotTrim (0, true);
-        CHECK_NEAR (p.start.load(), 0.508, 0.0005);
-        CHECK_NEAR (p.end.load(),   0.742, 0.0005);
+        CHECK (asset->getTrimStart() == 0 && asset->getTrimEnd() == 48000);
+        CHECK_NEAR (asset->lengthSeconds(), 1.0, 1e-6);
 
-        // The region never collapses: a 24 ms auto region with 100 ms extra keeps 2 samples around the centre.
-        Rig tiny (48000.0, 64);
-        tiny.engine.globals.fadeEnabled.store (false);
-        tiny.engine.addAsset (padded (0.5f, 0.30, 0.02, 0.30));   // 0.62 s file: 0.30..0.32 tone
-        tiny.engine.setSlotTrimExtra (0, 100.0f);
-        const auto& pt = tiny.engine.slotAt (0).params;
-        CHECK (pt.end.load() > pt.start.load());
-        CHECK (pt.end.load() - pt.start.load() > 0.0f);
-        CHECK (pt.end.load() - pt.start.load() <= 0.001f);       // ~2 samples of 29760
-        tiny.noteOn (0.0);
-        tiny.render (0.02);
+        // 58 % (-54.24 dB, still below the noise floor): kept as well.
+        rig.engine.setSlotTrim (0, 58.0f);
+        CHECK_NEAR (p.trimPct.load(), 58.0, 1e-5);
+        CHECK (asset->getTrimStart() == 0 && asset->getTrimEnd() == 48000);
+        CHECK_NEAR (asset->lengthSeconds(), 1.0, 1e-6);
+        CHECK_NEAR (p.start.load(), 0.0, 1e-6);                  // handles untouched
+        CHECK_NEAR (p.end.load(), 1.0, 1e-6);
+
+        // 80 % (-38.4 dB, above the noise floor): the sample itself is cut to the tone + 2 ms margins.
+        const TrimSampleRange exp80 = computeAutoTrimSamples (*noisyTone, trimThresholdDb (80.0f));
+        CHECK (exp80.start > 23900 && exp80.start < 23910);      // ~0.498 s
+        CHECK (exp80.end   > 36090 && exp80.end   < 36100);      // ~0.752 s
+        rig.engine.setSlotTrim (0, 80.0f);
+        CHECK_NEAR (p.trimPct.load(), 80.0, 1e-5);
+        CHECK_NEAR (p.start.load(), 0.0, 1e-6);                  // Start/End do not move
+        CHECK_NEAR (p.end.load(), 1.0, 1e-6);
+        CHECK (asset->getTrimStart() == exp80.start);
+        CHECK (asset->getTrimEnd()   == exp80.end);
+        CHECK_NEAR (asset->lengthSeconds(), 0.254, 0.002);
+
+        // Playback now starts at the tone: the 0.5 s noise pre-roll is gone and only the 2 ms margin
+        // (quiet noise, far below the tone) precedes it. The trimmed sample lasts 254 ms.
+        rig.noteOn (0.0);
+        rig.render (0.40);
+        CHECK (std::abs (rig.at (0.001) / kL) < 0.01f);          // only the quiet 2 ms margin, no tone yet
+        CHECK (std::abs (rig.at (0.005) / kL) > 0.05f);          // tone already playing at 5 ms
+        CHECK_NEAR (lastAudibleTime (rig.L, rig.sr), 0.254, 0.006);
+
+        // knob clamps to 0..100 %; at 100 % (-24 dB) the tone itself (peak 0.5) is still kept
+        const TrimSampleRange exp100 = computeAutoTrimSamples (*noisyTone, trimThresholdDb (100.0f));
+        rig.engine.setSlotTrim (0, 250.0f);
+        CHECK_NEAR (p.trimPct.load(), 100.0, 1e-5);
+        CHECK (asset->getTrimStart() == exp100.start && asset->getTrimEnd() == exp100.end);
+        CHECK_NEAR (asset->lengthSeconds(), 0.254, 0.002);
+
+        // 0 % = no trim: the whole file is restored (including the noise pre-roll and tail)
+        rig.engine.setSlotTrim (0, -5.0f);
+        CHECK_NEAR (p.trimPct.load(), 0.0, 1e-5);
+        CHECK (asset->getTrimStart() == 0 && asset->getTrimEnd() == 48000);
+        CHECK_NEAR (asset->lengthSeconds(), 1.0, 1e-6);
+        CHECK_NEAR (p.start.load(), 0.0, 1e-6);
+        CHECK_NEAR (p.end.load(), 1.0, 1e-6);
+
+        // 0 % is also "no trim" for a sample with digital-silence padding (nothing is cut at all)
+        Rig paddedRig (48000.0, 64);
+        paddedRig.engine.addAsset (padded (0.5f, 0.50, 0.25, 0.25));
+        paddedRig.engine.setSlotTrim (0, 0.0f);
+        CHECK (paddedRig.engine.slotAt (0).owner->getTrimStart() == 0);
+        CHECK (paddedRig.engine.slotAt (0).owner->getTrimEnd() == 48000);
+        CHECK_NEAR (paddedRig.engine.slotAt (0).owner->lengthSeconds(), 1.0, 1e-6);
+
+        // The trim window can never collapse: even at 100 % the peak sample is above the threshold, so
+        // the cut sample is always at least one sample long (here: 0.1 ms burst + 2 ms margins each side).
+        Rig peakOnly (48000.0, 64);
+        peakOnly.engine.addAsset (makeAsset ("PeakOnly", 48000.0, 0.5, [] (int, double t)
+        {
+            return (t >= 0.25 && t < 0.2501) ? 1.0f : 0.0f;      // a single 0.1 ms burst
+        }));
+        peakOnly.engine.setSlotTrim (0, 100.0f);
+        const auto* pa = peakOnly.engine.slotAt (0).owner.get();
+        CHECK (pa->getTrimEnd() > pa->getTrimStart());
+        CHECK (pa->getTrimLength() == 197);                       // 0.1 ms burst + 2 x 2 ms margins
+        CHECK (pa->getTrimStart() == (int) std::llround (0.25 * 48000.0) - 96);
+        CHECK (pa->getTrimEnd()   == (int) std::llround (0.25 * 48000.0) + 5 + 96);
+        CHECK_NEAR (pa->lengthSeconds(), 197.0 / 48000.0, 1e-5);
+        CHECK_NEAR (peakOnly.engine.slotAt (0).params.start.load(), 0.0, 1e-6);
+        CHECK_NEAR (peakOnly.engine.slotAt (0).params.end.load(), 1.0, 1e-6);
+        peakOnly.noteOn (0.0);
+        peakOnly.render (0.30);
         bool finite = true;
-        for (float v : tiny.L)
+        for (float v : peakOnly.L)
             if (! std::isfinite (v)) finite = false;
         CHECK (finite);
     }
 
-    // ---------- replace file follows the Trim switch; state round-trip keeps flag + region ----------
+    // ---------- replace file follows the Trim knob; state round-trip keeps trim + manual handles ----------
     {
         const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
                              .getChildFile ("ShotSamplerTrim_" + juce::String::toHexString (juce::Time::currentTimeMillis()));
@@ -1926,53 +2099,68 @@ static void testAutoTrim()
         Engine& e = *ePtr;
         e.prepare (48000.0);
 
-        // both files are 0.5 s long -> regions normalised over 0.5 s
-        const double aStart = (0.10 - 0.002) / 0.5, aEnd = (0.30 + 0.002) / 0.5;
-        const double bStart = (0.20 - 0.002) / 0.5, bEnd = (0.45 + 0.002) / 0.5;
-
+        // both files are 0.5 s = 24000 samples:
+        //   fa tone 0.10..0.30 -> physically cut to samples [4704, 14496) at 50 % (0.098..0.302 s)
+        //   fb tone 0.20..0.45 -> physically cut to samples [9504, 21696) at 50 % (0.198..0.452 s)
         juce::String err;
         CHECK (e.addFile (fa, err) >= 0);
         auto& p = e.slotAt (0).params;
-        CHECK (p.trim.load() == true);
-        CHECK_NEAR (p.start.load(), aStart, 0.0005);
-        CHECK_NEAR (p.end.load(),   aEnd, 0.0005);
+        const auto* a = e.slotAt (0).owner.get();
+        CHECK_NEAR (p.trimPct.load(), kTrimDefaultPct, 1e-6);
+        CHECK_NEAR (p.start.load(), 0.0, 1e-6);
+        CHECK_NEAR (p.end.load(), 1.0, 1e-6);
+        CHECK (a->getTrimStart() == 4704 && a->getTrimEnd() == 14496);
+        CHECK_NEAR (a->lengthSeconds(), 0.204, 1e-4);
 
-        // Trim ON: replacing the file auto-trims the new audio
+        // Replacing the file keeps the Trim knob (50 %) and cuts the new audio; handles back to 0..1
         CHECK (e.replaceSlotFile (0, fb, err) >= 0);
-        CHECK_NEAR (p.start.load(), bStart, 0.0005);
-        CHECK_NEAR (p.end.load(),   bEnd, 0.0005);
+        const auto* b = e.slotAt (0).owner.get();
+        CHECK_NEAR (p.trimPct.load(), kTrimDefaultPct, 1e-6);
+        CHECK_NEAR (p.start.load(), 0.0, 1e-6);
+        CHECK_NEAR (p.end.load(), 1.0, 1e-6);
+        CHECK (b->getTrimStart() == 9504 && b->getTrimEnd() == 21696);
+        CHECK_NEAR (b->lengthSeconds(), 0.254, 1e-4);
 
-        // Trim OFF: replacing the file leaves the full new sample
-        e.setSlotTrim (0, false);
+        // Trim 0 % (no trim): replacing the file leaves the full new sample
+        e.setSlotTrim (0, 0.0f);
         CHECK (e.replaceSlotFile (0, fa, err) >= 0);
+        const auto* a2 = e.slotAt (0).owner.get();
+        CHECK_NEAR (p.trimPct.load(), 0.0, 1e-6);
+        CHECK_NEAR (p.start.load(), 0.0, 1e-6);
+        CHECK_NEAR (p.end.load(), 1.0, 1e-6);
+        CHECK (a2->getTrimStart() == 0 && a2->getTrimEnd() == 24000);
+        CHECK_NEAR (a2->lengthSeconds(), 0.5, 1e-6);
+
+        // Trim 50 % again: the current file is cut physically; handles still at the ends
+        e.setSlotTrim (0, kTrimDefaultPct);
+        CHECK (a2->getTrimStart() == 4704 && a2->getTrimEnd() == 14496);
         CHECK_NEAR (p.start.load(), 0.0, 1e-6);
         CHECK_NEAR (p.end.load(), 1.0, 1e-6);
 
-        // Trim ON again: the current file is trimmed
-        e.setSlotTrim (0, true);
-        CHECK_NEAR (p.start.load(), aStart, 0.0005);
-        CHECK_NEAR (p.end.load(),   aEnd, 0.0005);
-
-        // state round-trip (v6): Trim OFF + full region is preserved as such; the other slot keeps
-        // Trim ON with its Trim extra cut (10 ms = 0.02 of the 0.5 s file) and saved region.
+        // State round-trip (v8): slot "a" = Trim 0 % + manual handles 0.2..0.8; slot "b" = Trim 37 %
+        // (threshold -70.4 dB, same physical cut as 50 % on digital silence) + manual handles 0.25..0.75
+        // relative to the cut sample.
         CHECK (e.addFile (fb, err) >= 0);
         const int idxB = e.findUiIndexForSlotId (1);
         CHECK (idxB >= 0);
-        const double bStartX = bStart + 0.010 / 0.5, bEndX = bEnd - 0.010 / 0.5;
         if (idxB >= 0)
         {
-            // make sure "a.wav"/"b.wav" mapping: identify by file name
             const int ia = e.findUiIndexForSlotId (0);
             const int ib = e.findUiIndexForSlotId (1);
             if (ia >= 0 && ib >= 0)
             {
                 CHECK (e.slotAt (ia).fileName == "a.wav");
-                e.setSlotTrim (ia, false);
                 CHECK (e.slotAt (ib).fileName == "b.wav");
-                CHECK (e.slotAt (ib).params.trim.load() == true);
-                e.setSlotTrimExtra (ib, 10.0f);
-                CHECK_NEAR (e.slotAt (ib).params.start.load(), bStartX, 0.0005);
-                CHECK_NEAR (e.slotAt (ib).params.end.load(),   bEndX, 0.0005);
+
+                e.setSlotTrim (ia, 0.0f);
+                e.slotAt (ia).params.start.store (0.2f);
+                e.slotAt (ia).params.end.store (0.8f);
+
+                e.setSlotTrim (ib, 37.0f);
+                CHECK (e.slotAt (ib).owner->getTrimStart() == 9504);
+                CHECK (e.slotAt (ib).owner->getTrimEnd() == 21696);
+                e.slotAt (ib).params.start.store (0.25f);
+                e.slotAt (ib).params.end.store (0.75f);
             }
         }
 
@@ -1985,16 +2173,20 @@ static void testAutoTrim()
         if (e2.getNumSlots() == 2)
         {
             CHECK (e2.slotAt (0).fileName == "a.wav");
-            CHECK (e2.slotAt (0).params.trim.load() == false);
-            CHECK_NEAR (e2.slotAt (0).params.start.load(), 0.0, 1e-6);
-            CHECK_NEAR (e2.slotAt (0).params.end.load(), 1.0, 1e-6);
-            CHECK_NEAR (e2.slotAt (0).params.trimExtraMs.load(), 0.0, 1e-6);
+            CHECK_NEAR (e2.slotAt (0).params.trimPct.load(), 0.0, 1e-6);
+            CHECK_NEAR (e2.slotAt (0).params.start.load(), 0.2, 1e-6);
+            CHECK_NEAR (e2.slotAt (0).params.end.load(), 0.8, 1e-6);
+            CHECK (e2.slotAt (0).owner->getTrimStart() == 0);
+            CHECK (e2.slotAt (0).owner->getTrimEnd() == 24000);
+            CHECK_NEAR (e2.slotAt (0).owner->lengthSeconds(), 0.5, 1e-6);
 
             CHECK (e2.slotAt (1).fileName == "b.wav");
-            CHECK (e2.slotAt (1).params.trim.load() == true);
-            CHECK_NEAR (e2.slotAt (1).params.trimExtraMs.load(), 10.0, 1e-5);
-            CHECK_NEAR (e2.slotAt (1).params.start.load(), bStartX, 0.0005);
-            CHECK_NEAR (e2.slotAt (1).params.end.load(),   bEndX, 0.0005);
+            CHECK_NEAR (e2.slotAt (1).params.trimPct.load(), 37.0, 1e-4);
+            CHECK_NEAR (e2.slotAt (1).params.start.load(), 0.25, 1e-6);
+            CHECK_NEAR (e2.slotAt (1).params.end.load(), 0.75, 1e-6);
+            CHECK (e2.slotAt (1).owner->getTrimStart() == 9504);
+            CHECK (e2.slotAt (1).owner->getTrimEnd() == 21696);
+            CHECK_NEAR (e2.slotAt (1).owner->lengthSeconds(), 0.254, 1e-4);
         }
 
         dir.deleteRecursively();

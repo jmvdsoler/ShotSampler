@@ -52,11 +52,10 @@ namespace shotsampler
         void sortByName();
         bool isManualOrder() const noexcept { return manualOrder; }
         void resetSlotParams (int uiIndex);
-        /** Per-sample "Trim" switch: ON = auto-trim leading/trailing silence, OFF = full sample. */
-        void setSlotTrim (int uiIndex, bool enabled);
-        /** Per-sample "Trim extra" knob (ms, 0..100): extra cut on both ends on top of the auto-trim
-            (recomputes the auto-trim region; ignored while Trim is OFF). */
-        void setSlotTrimExtra (int uiIndex, float ms);
+        /** Per-sample "Trim" knob (%, 0..100): physically trims leading/trailing silence from the
+            sample (0 = full sample, 50 = -60 dB threshold, 100 = -24 dB). The Start/End handles are
+            not touched: they stay relative to the trimmed sample. */
+        void setSlotTrim (int uiIndex, float pct);
         void collectGarbage();
         void auditionSlot (int uiIndex);
 
@@ -95,7 +94,7 @@ namespace shotsampler
         uint32_t randomColour();
         void retire (SampleAsset::Ptr asset);
         static void resetParams (SlotParams& p) noexcept;
-        /** Applies the slot's Trim switch to its Start/End markers (auto-trim or full sample). */
+        /** Applies the slot's Trim knob: sets the physical trim window of the asset (or full sample). */
         static void applyTrim (SampleSlot& s) noexcept;
 
         // audio-thread helpers
@@ -173,6 +172,6 @@ namespace shotsampler
 
         static constexpr double kAssetGraceMs = 3000.0;
         static constexpr int kStateMagic = 0x5348534D;   // 'SHSM'
-        static constexpr int kStateVersion = 6;          // v2: startRandomMs, v3: fadeRandomMs, v4: manualOrder, v5: trim flag, v6: trimExtraMs + fadeRandomCurve
+        static constexpr int kStateVersion = 8;          // v2: startRandomMs, v3: fadeRandomMs, v4: manualOrder, v5: trim flag, v6: trimExtraMs + fadeRandomCurve, v8: trimPct (single physical Trim knob; older trim fields/markers migrated)
     };
 }

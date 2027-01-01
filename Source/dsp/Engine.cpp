@@ -40,47 +40,28 @@ namespace shotsampler
         p.mode.store (0);
         p.reverse.store (false);
         p.gate.store (false);
-        p.trim.store (true);
-        p.trimExtraMs.store (0.0f);
+        p.trimPct.store (kTrimDefaultPct);
     }
 
     void Engine::applyTrim (SampleSlot& s) noexcept
     {
-        if (s.params.trim.load (std::memory_order_relaxed) && s.owner != nullptr)
+        if (s.owner == nullptr)
+            return;
+
+        // "Trim" (like FL Studio's Sampler TRIM knob) physically cuts the sample: the asset's trim
+        // window is set to the audible range of its full audio. 0 % = no trim (whole sample). The
+        // Start/End handles (relative to the trimmed sample) are intentionally left untouched, so
+        // they never move when the knob changes. The asset peak is always above the threshold, so
+        // the window can never collapse.
+        const float pct = juce::jlimit (0.0f, kTrimMaxPct, s.params.trimPct.load (std::memory_order_relaxed));
+        if (pct <= 0.0f)
         {
-            const SampleAsset& a = *s.owner;
-            const TrimRegion r = computeAutoTrim (a);
-            const int n = a.audio.getNumSamples();
-
-            if (n > 1)
-            {
-                int s0 = juce::jlimit (0, n - 1, (int) std::llround ((double) r.start * (double) n));
-                int s1 = juce::jlimit (s0 + 1, n, (int) std::llround ((double) r.end * (double) n));
-
-                // "Trim extra": cut the requested milliseconds from both ends of the auto-trim
-                // region, never letting the region collapse (at least one sample is kept).
-                const float extraMs = juce::jlimit (0.0f, kTrimExtraMaxMs,
-                                                    s.params.trimExtraMs.load (std::memory_order_relaxed));
-                const double sr = a.sourceSampleRate > 0.0 ? a.sourceSampleRate : 44100.0;
-                const int extra = (int) std::llround ((double) extraMs * 0.001 * sr);
-                const int cut = juce::jmin (extra, juce::jmax (0, (s1 - s0 - 1) / 2));
-                s0 += cut;
-                s1 -= cut;
-
-                s.params.start.store ((float) ((double) s0 / (double) n), std::memory_order_relaxed);
-                s.params.end.store   ((float) ((double) s1 / (double) n), std::memory_order_relaxed);
-            }
-            else
-            {
-                s.params.start.store (r.start, std::memory_order_relaxed);
-                s.params.end.store (r.end, std::memory_order_relaxed);
-            }
+            s.owner->resetTrimRange();
+            return;
         }
-        else
-        {
-            s.params.start.store (0.0f, std::memory_order_relaxed);
-            s.params.end.store (1.0f, std::memory_order_relaxed);
-        }
+
+        const TrimSampleRange r = computeAutoTrimSamples (*s.owner, trimThresholdDb (pct));
+        s.owner->setTrimRange (r.start, r.end);
     }
 
     int Engine::findUiIndexForSlotId (int slotId) const noexcept
@@ -268,14 +249,16 @@ namespace shotsampler
             s.params.mode.store    (keepParams->mode.load());
             s.params.reverse.store (keepParams->reverse.load());
             s.params.gate.store    (keepParams->gate.load());
-            s.params.trim.store    (keepParams->trim.load());
-            s.params.trimExtraMs.store (keepParams->trimExtraMs.load());
+            s.params.trimPct.store (keepParams->trimPct.load());
         }
         else
         {
             resetParams (s.params);
-            applyTrim (s);       // Trim is ON by default: every loaded sample is auto-trimmed
         }
+
+        // Applies the physical trim window (default 50 % = classic auto-trim; the new asset starts
+        // with its whole audio) and never touches Start/End.
+        applyTrim (s);
 
         s.asset.store (asset.get(), std::memory_order_release);
         uiOrder[(size_t) uiCount++] = id;
@@ -362,7 +345,10 @@ namespace shotsampler
         s.filePath = file.getFullPathName();
         s.asset.store (asset.get(), std::memory_order_release);
 
-        // The new file follows the slot's Trim switch: auto-trimmed if it is ON, full sample if OFF.
+        // Fresh sample: Start/End handles back to the whole (trimmed) sample; the Trim knob value is
+        // kept and applied physically to the new file.
+        s.params.start.store (0.0f, std::memory_order_relaxed);
+        s.params.end.store (1.0f, std::memory_order_relaxed);
         applyTrim (s);
 
         commitOrderChange();     // manual: the slot keeps its place; automatic: re-sorted by the new name
@@ -375,30 +361,19 @@ namespace shotsampler
         if (uiIndex < 0 || uiIndex >= uiCount)
             return;
 
-        resetParams (slotAt (uiIndex).params);
-        applyTrim (slotAt (uiIndex));    // defaults include Trim ON -> auto-trim region
+        resetParams (slotAt (uiIndex).params);   // Trim 50 %, Start/End 0..1
+        applyTrim (slotAt (uiIndex));            // physical trim window at the default 50 %
         stateRevision.fetch_add (1, std::memory_order_release);
     }
 
-    void Engine::setSlotTrim (int uiIndex, bool enabled)
+    void Engine::setSlotTrim (int uiIndex, float pct)
     {
         if (uiIndex < 0 || uiIndex >= uiCount)
             return;
 
         auto& s = slotAt (uiIndex);
-        s.params.trim.store (enabled, std::memory_order_relaxed);
-        applyTrim (s);
-        stateRevision.fetch_add (1, std::memory_order_release);
-    }
-
-    void Engine::setSlotTrimExtra (int uiIndex, float ms)
-    {
-        if (uiIndex < 0 || uiIndex >= uiCount)
-            return;
-
-        auto& s = slotAt (uiIndex);
-        s.params.trimExtraMs.store (juce::jlimit (0.0f, kTrimExtraMaxMs, ms), std::memory_order_relaxed);
-        applyTrim (s);       // only has an effect while Trim is ON (Trim OFF stays at the full sample)
+        s.params.trimPct.store (juce::jlimit (0.0f, kTrimMaxPct, pct), std::memory_order_relaxed);
+        applyTrim (s);       // cuts the sample itself; Start/End handles are not moved
         stateRevision.fetch_add (1, std::memory_order_release);
     }
 
@@ -453,8 +428,7 @@ namespace shotsampler
                 os.writeInt   (s.params.mode.load());
                 os.writeBool  (s.params.reverse.load());
                 os.writeBool  (s.params.gate.load());
-                os.writeBool  (s.params.trim.load());
-                os.writeFloat (s.params.trimExtraMs.load());
+                os.writeFloat (s.params.trimPct.load());      // v8: single physical Trim knob (Start/End relative to the trimmed sample)
 
                 const auto* bytes = static_cast<const char*> (s.owner->originalFile.getData());
                 const int size = (int) s.owner->originalFile.getSize();
@@ -506,9 +480,11 @@ namespace shotsampler
             juce::String name, path;
             uint32_t colour = 0;
             float gainDb = 0, pan = 0, semis = 0, cents = 0, timePct = 100, start = 0, end = 1;
-            float trimExtraMs = 0.0f;
+            float trimPct = kTrimDefaultPct;
             int mode = 0;
-            bool reverse = false, gate = false, trim = true;
+            bool reverse = false, gate = false;
+            bool legacyTrimState = false;   // v1..v7: start/end are markers over the full audio
+            bool legacyTrimOn = true;
             SampleAsset::Ptr asset;
         };
 
@@ -535,8 +511,18 @@ namespace shotsampler
             it.mode    = in.readInt();
             it.reverse = in.readBool();
             it.gate    = in.readBool();
-            it.trim    = version >= 5 ? in.readBool() : true;   // older projects default to Trim ON
-            it.trimExtraMs = version >= 6 ? in.readFloat() : 0.0f;
+
+            if (version >= 8)
+            {
+                it.trimPct = in.readFloat();                    // single physical Trim knob (0..100 %)
+            }
+            else
+            {
+                it.legacyTrimState = true;
+                it.legacyTrimOn = version >= 5 ? in.readBool() : true;   // older projects default to Trim ON
+                if (version >= 6)
+                    (void) in.readFloat();                      // v6 trimExtraMs / v7 trimExtraPct: superseded by trimPct
+            }
 
             const int fileSize = in.readInt();
             if (fileSize <= 0 || (int64_t) fileSize > (int64_t) in.getNumBytesRemaining())
@@ -595,13 +581,50 @@ namespace shotsampler
             s.params.semis.store   (juce::jlimit (-24.0f, 24.0f, it.semis));
             s.params.cents.store   (juce::jlimit (-100.0f, 100.0f, it.cents));
             s.params.timePct.store (juce::jlimit (50.0f, 200.0f, it.timePct));
-            s.params.start.store   (juce::jlimit (0.0f, 1.0f, it.start));
-            s.params.end.store     (juce::jlimit (0.0f, 1.0f, it.end));
             s.params.mode.store    (it.mode == (int) PwMode::Stretch ? 1 : 0);
             s.params.reverse.store (it.reverse);
             s.params.gate.store    (it.gate);
-            s.params.trim.store    (it.trim);
-            s.params.trimExtraMs.store (juce::jlimit (0.0f, kTrimExtraMaxMs, it.trimExtraMs));
+
+            if (it.legacyTrimState)
+            {
+                // Old versions (v1..v7) applied the trim to the Start/End markers over the full sample.
+                // Migrate that playable region into the sample's physical trim window (playback stays
+                // the same) and leave the handles at the ends of the trimmed sample. With Trim OFF the
+                // full sample is kept and the saved markers are preserved.
+                if (it.legacyTrimOn)
+                {
+                    const int fullLen = it.asset->getFullNumSamples();
+                    if (fullLen > 1)
+                    {
+                        const int s0 = juce::jlimit (0, fullLen - 1,
+                                                     (int) std::llround ((double) juce::jlimit (0.0f, 1.0f, it.start) * (double) fullLen));
+                        const int s1 = juce::jlimit (s0 + 1, fullLen,
+                                                     (int) std::llround ((double) juce::jlimit (0.0f, 1.0f, it.end) * (double) fullLen));
+                        it.asset->setTrimRange (s0, s1);
+                    }
+
+                    s.params.trimPct.store (kTrimDefaultPct);
+                    s.params.start.store (0.0f);
+                    s.params.end.store (1.0f);
+                }
+                else
+                {
+                    it.asset->resetTrimRange();
+                    s.params.trimPct.store (0.0f);
+                    s.params.start.store (juce::jlimit (0.0f, 1.0f, it.start));
+                    s.params.end.store (juce::jlimit (0.0f, 1.0f, it.end));
+                }
+            }
+            else
+            {
+                // v8+: Start/End are relative to the trimmed sample. Rebuild the physical trim window
+                // from the saved Trim knob, then restore the markers on top of it (manual handles are
+                // kept). applyTrim never modifies Start/End.
+                s.params.trimPct.store (juce::jlimit (0.0f, kTrimMaxPct, it.trimPct));
+                s.params.start.store (juce::jlimit (0.0f, 1.0f, it.start));
+                s.params.end.store (juce::jlimit (0.0f, 1.0f, it.end));
+                applyTrim (s);
+            }
 
             s.asset.store (it.asset.get(), std::memory_order_release);
             uiOrder[(size_t) uiCount++] = id;

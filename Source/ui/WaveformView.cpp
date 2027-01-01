@@ -35,12 +35,17 @@ void WaveformView::refresh()
     if (const auto* slot = currentSlot())
     {
         const auto* asset = slot->owner.get();
-        if (asset != nullptr && asset->uid != peaksUid)
+        // Peaks depend on the decoded asset AND on its physical trim window (the Trim knob cuts the
+        // sample, so the waveform is recomputed over the trimmed audio).
+        if (asset != nullptr && (asset->uid != peaksUid
+                                 || asset->getTrimStart() != peaksTrimStart
+                                 || asset->getTrimEnd() != peaksTrimEnd))
             computePeaks();
     }
     else
     {
         peaksUid = 0;
+        peaksTrimStart = peaksTrimEnd = 0;
         peaksMin.clear();
         peaksMax.clear();
     }
@@ -62,9 +67,10 @@ void WaveformView::computePeaks()
     if (asset == nullptr)
         return;
 
-    const int n = asset->audio.getNumSamples();
-    const float* L = asset->audio.getReadPointer (0);
-    const float* R = asset->audio.getReadPointer (1);
+    // Only the trimmed sample is drawn: the waveform fills the view with the audio that is played.
+    const int n = juce::jmax (1, asset->getTrimLength());
+    const float* L = asset->getTrimmedReadPointer (0);
+    const float* R = asset->getTrimmedReadPointer (1);
 
     float maxAbs = 1.0e-4f;
 
@@ -96,6 +102,8 @@ void WaveformView::computePeaks()
 
     displayScale = juce::jmin (0.94f / maxAbs, 64.0f);
     peaksUid = asset->uid;
+    peaksTrimStart = asset->getTrimStart();
+    peaksTrimEnd = asset->getTrimEnd();
 }
 
 juce::Rectangle<float> WaveformView::waveRect() const
@@ -150,7 +158,7 @@ void WaveformView::setHandlePosition (Handle h, float norm)
     if (asset == nullptr)
         return;
 
-    const int n = juce::jmax (1, asset->audio.getNumSamples());
+    const int n = juce::jmax (1, asset->getTrimLength());
     const float gap = juce::jmax (0.0005f, 8.0f / (float) n);
 
     float s = juce::jlimit (0.0f, 1.0f, slot->params.start.load());
@@ -301,7 +309,7 @@ void WaveformView::paint (juce::Graphics& g)
     {
         const float jitterMs = engine.globals.startRandomMs.load (std::memory_order_relaxed);
         const double sr = asset->sourceSampleRate > 0.0 ? asset->sourceSampleRate : 44100.0;
-        const double totalSamples = (double) juce::jmax (1, asset->audio.getNumSamples());
+        const double totalSamples = (double) juce::jmax (1, asset->getTrimLength());
         const float zoneEnd = juce::jmin (end, start + (float) ((double) jitterMs * 0.001 * sr / totalSamples));
 
         if (jitterMs > 0.0f && zoneEnd > start)
@@ -340,7 +348,7 @@ void WaveformView::paint (juce::Graphics& g)
         if (fadeMs > 0.0f)
         {
             const double tSr = asset->sourceSampleRate > 0.0 ? asset->sourceSampleRate : 44100.0;
-            const double totalSamples = (double) juce::jmax (1, asset->audio.getNumSamples());
+            const double totalSamples = (double) juce::jmax (1, asset->getTrimLength());
             const float span = (float) ((double) fadeMs * 0.001 * tSr / totalSamples);
             const bool rev = slot->params.reverse.load();
 
