@@ -54,7 +54,8 @@ namespace shotsampler
         void resetSlotParams (int uiIndex);
         /** Per-sample "Trim" knob (%, 0..100): physically trims leading/trailing silence from the
             sample (0 = full sample, 50 = -60 dB threshold, 100 = -24 dB). The Start/End handles are
-            not touched: they stay relative to the trimmed sample. */
+            not touched: they stay relative to the trimmed sample. While globals.trimLinkAll
+            ("Aplicar a todos") is ON the same value is applied to every sample at once. */
         void setSlotTrim (int uiIndex, float pct);
         void collectGarbage();
         void auditionSlot (int uiIndex);
@@ -172,6 +173,6 @@ namespace shotsampler
 
         static constexpr double kAssetGraceMs = 3000.0;
         static constexpr int kStateMagic = 0x5348534D;   // 'SHSM'
-        static constexpr int kStateVersion = 8;          // v2: startRandomMs, v3: fadeRandomMs, v4: manualOrder, v5: trim flag, v6: trimExtraMs + fadeRandomCurve, v8: trimPct (single physical Trim knob; older trim fields/markers migrated)
+        static constexpr int kStateVersion = 9;          // v2: startRandomMs, v3: fadeRandomMs, v4: manualOrder, v5: trim flag, v6: trimExtraMs + fadeRandomCurve, v8: trimPct (single physical Trim knob; older trim fields/markers migrated), v9: trimLinkAll
     };
 }

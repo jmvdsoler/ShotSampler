@@ -256,6 +256,12 @@ namespace shotsampler
             resetParams (s.params);
         }
 
+        // "Aplicar a todos": a sample added while the link is ON inherits the shared Trim % (all
+        // existing samples share the same value while linked, so the first slot is representative).
+        if (globals.trimLinkAll.load (std::memory_order_relaxed) && uiCount > 0)
+            s.params.trimPct.store (slotAt (0).params.trimPct.load (std::memory_order_relaxed),
+                                    std::memory_order_relaxed);
+
         // Applies the physical trim window (default 50 % = classic auto-trim; the new asset starts
         // with its whole audio) and never touches Start/End.
         applyTrim (s);
@@ -371,9 +377,25 @@ namespace shotsampler
         if (uiIndex < 0 || uiIndex >= uiCount)
             return;
 
-        auto& s = slotAt (uiIndex);
-        s.params.trimPct.store (juce::jlimit (0.0f, kTrimMaxPct, pct), std::memory_order_relaxed);
-        applyTrim (s);       // cuts the sample itself; Start/End handles are not moved
+        const float clamped = juce::jlimit (0.0f, kTrimMaxPct, pct);
+
+        if (globals.trimLinkAll.load (std::memory_order_relaxed))
+        {
+            // "Aplicar a todos": the same Trim % is applied to every sample at once.
+            for (int i = 0; i < uiCount; ++i)
+            {
+                auto& s = slotAt (i);
+                s.params.trimPct.store (clamped, std::memory_order_relaxed);
+                applyTrim (s);   // cuts each sample itself; Start/End handles are not moved
+            }
+        }
+        else
+        {
+            auto& s = slotAt (uiIndex);
+            s.params.trimPct.store (clamped, std::memory_order_relaxed);
+            applyTrim (s);       // cuts the sample itself; Start/End handles are not moved
+        }
+
         stateRevision.fetch_add (1, std::memory_order_release);
     }
 
@@ -408,6 +430,7 @@ namespace shotsampler
             os.writeFloat (globals.fadeRandomMs.load());
             os.writeBool (manualOrder);
             os.writeFloat (globals.fadeRandomCurve.load());
+            os.writeBool (globals.trimLinkAll.load());       // v9: "Aplicar a todos" switch
 
             os.writeInt (uiCount);
 
@@ -466,6 +489,7 @@ namespace shotsampler
         const float fadeRndMs  = version >= 3 ? in.readFloat() : 0.0f;
         const bool savedManual = version >= 4 ? in.readBool() : false;
         const float fadeRndCurve = version >= 6 ? in.readFloat() : 0.0f;
+        const bool savedTrimLinkAll = version >= 9 ? in.readBool() : false;
 
         // The global block must be complete (otherwise a truncated state with 0 slots would look valid).
         if (in.getNumBytesRemaining() < 4)
@@ -563,6 +587,7 @@ namespace shotsampler
         globals.startRandomMs.store (juce::jlimit (0.0f, 200.0f, startRndMs));
         globals.fadeRandomMs.store (juce::jlimit (0.0f, 500.0f, fadeRndMs));
         globals.fadeRandomCurve.store (juce::jlimit (0.0f, kFadeRandomCurveMaxPct, fadeRndCurve));
+        globals.trimLinkAll.store (savedTrimLinkAll);
 
         for (auto& it : loaded)
         {

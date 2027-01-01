@@ -896,6 +896,7 @@ static void testSaveLoad()
     a.globals.startRandomMs.store (42.0f);
     a.globals.fadeRandomMs.store (35.0f);
     a.globals.fadeRandomCurve.store (65.0f);
+    a.globals.trimLinkAll.store (true);              // state v9
 
     auto& p = a.slotAt (0).params;
     p.gainDb.store (-4.5f);
@@ -941,6 +942,7 @@ static void testSaveLoad()
     CHECK_NEAR (b.globals.startRandomMs.load(), 42.0, 1e-4);
     CHECK_NEAR (b.globals.fadeRandomMs.load(), 35.0, 1e-4);
     CHECK_NEAR (b.globals.fadeRandomCurve.load(), 65.0, 1e-4);   // state v6
+    CHECK (b.globals.trimLinkAll.load() == true);                // state v9 ("Aplicar a todos")
 
     const auto& q = b.slotAt (0).params;
     CHECK_NEAR (q.gainDb.load(), -4.5, 1e-5);
@@ -1206,7 +1208,7 @@ static juce::MemoryBlock makeOldState (int version, float startRandomMs)
 
 static void testStateV1Compatibility()
 {
-    gCurrentTest = "state v1-v7 compatibility";
+    gCurrentTest = "state v1-v8 compatibility";
 
     // Global-only states: v1..v7 load with the defaults of every field introduced later.
     // (v7 only existed briefly before the single Trim knob; its layout matches v6.)
@@ -1346,6 +1348,70 @@ static void testStateV1Compatibility()
             CHECK_NEAR (p.trimPct.load(), 0.0, 1e-6);
             CHECK_NEAR (p.start.load(), 0.15, 1e-5);
             CHECK_NEAR (p.end.load(), 0.85, 1e-5);
+        }
+    }
+
+    // State v8 (ShotSampler 1.2.0, just before "Aplicar a todos"): per-slot trimPct with Start/End
+    // relative to the physically cut sample, and no global trimLinkAll flag yet.
+    {
+        juce::MemoryBlock block;
+        {
+            juce::MemoryOutputStream os (block, false);
+            os.writeInt (0x5348534D);   // magic 'SHSM'
+            os.writeInt (8);
+            os.writeBool (false);       // random
+            os.writeBool (false);       // allow repeat
+            os.writeBool (true);        // fade enabled
+            os.writeFloat (30.0f);
+            os.writeFloat (80.0f);
+            os.writeFloat (10.0f);
+            os.writeFloat (70.0f);
+            os.writeFloat (0.0f);
+            os.writeFloat (0.0f);       // startRandomMs
+            os.writeFloat (0.0f);       // fadeRandomMs
+            os.writeBool (false);       // manualOrder
+            os.writeFloat (0.0f);       // fadeRandomCurve
+            os.writeInt (1);            // one slot
+
+            os.writeString ("old.wav");
+            os.writeString (f.getFullPathName());
+            os.writeInt ((int) 0xFF112233u);
+            os.writeFloat (0.0f);       // gain
+            os.writeFloat (0.0f);       // pan
+            os.writeFloat (0.0f);       // semis
+            os.writeFloat (0.0f);       // cents
+            os.writeFloat (100.0f);     // time
+            os.writeFloat (0.1f);       // start (relative to the cut sample)
+            os.writeFloat (0.9f);       // end
+            os.writeInt (0);            // mode
+            os.writeBool (false);       // reverse
+            os.writeBool (false);       // gate
+            os.writeFloat (100.0f);     // trimPct (v8)
+            os.writeInt ((int) bytes.getSize());
+            os.write (bytes.getData(), bytes.getSize());
+        }
+
+        auto ePtr = std::make_unique<Engine>();
+        Engine& e = *ePtr;
+        e.prepare (48000.0);
+        e.globals.trimLinkAll.store (true);
+        CHECK (e.loadState (block.getData(), block.getSize()));
+        CHECK (e.getNumSlots() == 1);
+        CHECK (e.globals.trimLinkAll.load() == false);      // absent before v9 -> OFF
+        if (e.getNumSlots() == 1)
+        {
+            const auto& p = e.slotAt (0).params;
+            const auto* asset = e.slotAt (0).owner.get();
+            CHECK_NEAR (p.trimPct.load(), 100.0, 1e-5);
+            CHECK_NEAR (p.start.load(), 0.1, 1e-5);         // manual handles preserved
+            CHECK_NEAR (p.end.load(), 0.9, 1e-5);
+            CHECK (asset != nullptr);
+            if (asset != nullptr)
+            {
+                CHECK (asset->getTrimStart() == 9504);      // tone 0.20..0.40 + 2 ms margins (at any threshold)
+                CHECK (asset->getTrimEnd()   == 19296);
+                CHECK_NEAR (asset->lengthSeconds(), 0.204, 1e-4);
+            }
         }
     }
 
@@ -2193,6 +2259,151 @@ static void testAutoTrim()
     }
 }
 
+static void testTrimApplyToAll()
+{
+    gCurrentTest = "Trim: Aplicar a todos";
+
+    auto padded = [] (const juce::String& name, float level, double lead, double body, double tail)
+    {
+        return makeAsset (name, 48000.0, lead + body + tail, [=] (int, double t)
+        {
+            return (t >= lead && t < lead + body) ? level : 0.0f;
+        });
+    };
+    auto noisy = [] (const juce::String& name)
+    {
+        return makeAsset (name, 48000.0, 1.0, [] (int, double t)
+        {
+            if (t >= 0.50 && t < 0.75)
+                return 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * t);
+            return 0.004f;
+        });
+    };
+
+    auto ePtr = std::make_unique<Engine>();
+    Engine& e = *ePtr;
+    e.prepare (48000.0);
+
+    // Natural sort order afterwards: Noise A, Pad A, Pad B
+    e.addAsset (padded ("Pad A", 0.5f, 0.30, 0.20, 0.50));    // digital-silence padding: cut at 50 %
+    e.addAsset (noisy ("Noise A"));                           // -41.9 dB noise floor: kept whole at 50 %
+    e.addAsset (padded ("Pad B", 0.5f, 0.50, 0.25, 0.25));
+    CHECK (e.getNumSlots() == 3);
+    if (e.getNumSlots() != 3)
+        return;
+
+    CHECK (e.slotAt (0).fileName == "Noise A");
+    CHECK (e.slotAt (1).fileName == "Pad A");
+    CHECK (e.slotAt (2).fileName == "Pad B");
+
+    const auto* noiseA = e.slotAt (0).owner.get();
+    const auto* padA   = e.slotAt (1).owner.get();
+    const auto* padB   = e.slotAt (2).owner.get();
+
+    for (int i = 0; i < 3; ++i)
+    {
+        CHECK_NEAR (e.slotAt (i).params.trimPct.load(), 50.0, 1e-6);
+        CHECK_NEAR (e.slotAt (i).params.start.load(), 0.0, 1e-6);
+        CHECK_NEAR (e.slotAt (i).params.end.load(), 1.0, 1e-6);
+    }
+    CHECK (noiseA->getTrimStart() == 0 && noiseA->getTrimEnd() == 48000);   // noise above -60 dB
+    CHECK (padA->getTrimStart() == 14304 && padA->getTrimEnd() == 24096);
+    CHECK (padB->getTrimStart() == 23904 && padB->getTrimEnd() == 36096);
+    CHECK (e.globals.trimLinkAll.load() == false);
+
+    // --- unlinked: changing Trim on one sample leaves the others alone ---
+    e.setSlotTrim (0, 80.0f);                             // Noise A
+    CHECK_NEAR (e.slotAt (0).params.trimPct.load(), 80.0, 1e-5);
+    CHECK_NEAR (e.slotAt (1).params.trimPct.load(), 50.0, 1e-6);
+    CHECK_NEAR (e.slotAt (2).params.trimPct.load(), 50.0, 1e-6);
+    const TrimSampleRange exp80 = computeAutoTrimSamples (*noiseA, trimThresholdDb (80.0f));
+    CHECK (noiseA->getTrimStart() == exp80.start);        // Noise A is now cut physically
+    CHECK (noiseA->getTrimEnd() == exp80.end);
+    CHECK (padA->getTrimStart() == 14304);                // Pad A untouched (still 50 %)
+    CHECK (padB->getTrimStart() == 23904);                // Pad B untouched
+
+    // --- "Aplicar a todos" ON: the knob's value (80 %, from selected Noise A) goes to every sample ---
+    e.globals.trimLinkAll.store (true);
+    e.setSlotTrim (0, 80.0f);
+    for (int i = 0; i < 3; ++i)
+    {
+        CHECK_NEAR (e.slotAt (i).params.trimPct.load(), 80.0, 1e-5);
+        CHECK_NEAR (e.slotAt (i).params.start.load(), 0.0, 1e-6);   // handles still at the ends
+        CHECK_NEAR (e.slotAt (i).params.end.load(), 1.0, 1e-6);
+    }
+    CHECK (noiseA->getTrimStart() == exp80.start && noiseA->getTrimEnd() == exp80.end);
+    CHECK (padA->getTrimStart() == 14304 && padA->getTrimEnd() == 24096);   // same cut as 50 % (digital silence)
+    CHECK (padB->getTrimStart() == 23904 && padB->getTrimEnd() == 36096);
+
+    // Manual handles on one sample are preserved while the linked knob changes every sample.
+    e.slotAt (1).params.start.store (0.2f);
+    e.slotAt (1).params.end.store (0.8f);
+
+    // --- linked: moving the knob on any sample (here Pad B) applies to all ---
+    const TrimSampleRange exp100 = computeAutoTrimSamples (*noiseA, trimThresholdDb (100.0f));
+    e.setSlotTrim (2, 100.0f);
+    for (int i = 0; i < 3; ++i)
+        CHECK_NEAR (e.slotAt (i).params.trimPct.load(), 100.0, 1e-5);
+    CHECK (noiseA->getTrimStart() == exp100.start && noiseA->getTrimEnd() == exp100.end);
+    CHECK_NEAR (e.slotAt (1).params.start.load(), 0.2f, 1e-6);   // manual handles did not move
+    CHECK_NEAR (e.slotAt (1).params.end.load(), 0.8f, 1e-6);
+
+    // --- linked: 0 % restores every sample in full ---
+    e.setSlotTrim (1, 0.0f);
+    for (int i = 0; i < 3; ++i)
+    {
+        CHECK_NEAR (e.slotAt (i).params.trimPct.load(), 0.0, 1e-5);
+        const auto* a = e.slotAt (i).owner.get();
+        CHECK (a->getTrimStart() == 0 && a->getTrimEnd() == a->getFullNumSamples());
+    }
+
+    // --- linked: samples added later inherit the shared Trim % ---
+    e.setSlotTrim (0, 60.0f);                             // -52.8 dB: Noise A's -41.9 dB floor is still kept
+    for (int i = 0; i < 3; ++i)
+        CHECK_NEAR (e.slotAt (i).params.trimPct.load(), 60.0, 1e-5);
+
+    CHECK (e.addAsset (noisy ("Noise B")) >= 0);          // sorted: Noise A, Noise B, Pad A, Pad B
+    CHECK (e.getNumSlots() == 4);
+    if (e.getNumSlots() == 4)
+    {
+        CHECK (e.slotAt (1).fileName == "Noise B");
+        const auto& pn = e.slotAt (1).params;
+        const auto* nb = e.slotAt (1).owner.get();
+        CHECK_NEAR (pn.trimPct.load(), 60.0, 1e-5);
+        CHECK_NEAR (pn.start.load(), 0.0, 1e-6);
+        CHECK_NEAR (pn.end.load(), 1.0, 1e-6);
+        CHECK (nb->getTrimStart() == 0 && nb->getTrimEnd() == 48000);   // kept whole at 60 %
+    }
+
+    e.setSlotTrim (3, 80.0f);                             // linked: every sample (Noise B included) -> 80 %
+    CHECK (e.addAsset (noisy ("Noise C")) >= 0);          // sorted: Noise A, Noise B, Noise C, Pad A, Pad B
+    CHECK (e.getNumSlots() == 5);
+    if (e.getNumSlots() == 5)
+    {
+        for (int i = 0; i < 5; ++i)
+            CHECK_NEAR (e.slotAt (i).params.trimPct.load(), 80.0, 1e-5);
+        CHECK (e.slotAt (2).fileName == "Noise C");
+        const auto* nc = e.slotAt (2).owner.get();
+        const TrimSampleRange expC = computeAutoTrimSamples (*nc, trimThresholdDb (80.0f));
+        CHECK (expC.start > 23900 && expC.end < 36100);
+        CHECK (nc->getTrimStart() == expC.start);         // the new sample is already physically cut at 80 %
+        CHECK (nc->getTrimEnd() == expC.end);
+        CHECK_NEAR (nc->lengthSeconds(), 0.254, 0.002);
+        CHECK_NEAR (e.slotAt (2).params.start.load(), 0.0, 1e-6);
+        CHECK_NEAR (e.slotAt (2).params.end.load(), 1.0, 1e-6);
+    }
+
+    // --- unlinked again: only the selected sample changes ---
+    e.globals.trimLinkAll.store (false);
+    e.setSlotTrim (0, 0.0f);                              // Noise A -> 0 %
+    CHECK_NEAR (e.slotAt (0).params.trimPct.load(), 0.0, 1e-5);
+    CHECK (noiseA->getTrimStart() == 0 && noiseA->getTrimEnd() == 48000);
+    CHECK_NEAR (e.slotAt (1).params.trimPct.load(), 80.0, 1e-5);   // the others stay at 80 %
+    CHECK_NEAR (e.slotAt (2).params.trimPct.load(), 80.0, 1e-5);
+    CHECK_NEAR (e.slotAt (3).params.trimPct.load(), 80.0, 1e-5);
+    CHECK_NEAR (e.slotAt (4).params.trimPct.load(), 80.0, 1e-5);
+}
+
 static void testManualOrder()
 {
     gCurrentTest = "manual order (drag to reorder)";
@@ -2320,6 +2531,7 @@ int main()
     testStartRandomizer();
     testFadeRandomizer();
     testAutoTrim();
+    testTrimApplyToAll();
     testWavPackLoading();
     testManualOrder();
     testRemoveAll();

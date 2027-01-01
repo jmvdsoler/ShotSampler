@@ -89,6 +89,7 @@ private:
     // per-sample controls (reused for the selected sample)
     KnobControl gainKnob, panKnob, pitchKnob, centsKnob, timeKnob, trimKnob;
     SegmentedSwitch modeSwitch { "Resample", "Stretch", theme::accent };
+    SwitchButton trimAllSwitch { "Aplicar a todos", theme::accent, false };   // Trim knob -> every sample
     SwitchButton reverseSwitch { "Reverse", theme::accent, false };
     SwitchButton gateSwitch { theme::u8 ("Gate \u00B7 duraci\u00F3n de nota"), theme::accent, false };
 

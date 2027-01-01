@@ -56,6 +56,7 @@ ShotSamplerEditor::ShotSamplerEditor (ShotSamplerAudioProcessor& processor)
     addAndMakeVisible (timeKnob);
     addAndMakeVisible (trimKnob);
     addAndMakeVisible (modeSwitch);
+    addAndMakeVisible (trimAllSwitch);
     addAndMakeVisible (reverseSwitch);
     addAndMakeVisible (gateSwitch);
 
@@ -194,14 +195,47 @@ void ShotSamplerEditor::wireCallbacks()
             eng.setSlotTrim (ui, (float) v);
             waveform.refresh();     // waveform recomputed over the trimmed sample; Start/End do not move
             listPanel.refresh();
+            const bool toAll = eng.globals.trimLinkAll.load (std::memory_order_relaxed);
             if ((int) std::lround (v) == 0)
-                showStatus (theme::u8 ("Trim 0 %: sample completo (sin recorte)"), false);
+                showStatus (theme::u8 ("Trim 0 %: sample completo (sin recorte)")
+                                + (toAll ? theme::u8 (" en todos los samples") : juce::String()), false);
             else
                 showStatus (theme::u8 ("Trim ") + juce::String ((int) std::lround (v))
                                 + theme::u8 (" %: umbral ") + formatDb ((double) shotsampler::trimThresholdDb ((float) v))
-                                + theme::u8 (" (recorte f\u00EDsico del sample)"), false);
+                                + (toAll ? theme::u8 (" (recorte f\u00EDsico en todos los samples)")
+                                         : theme::u8 (" (recorte f\u00EDsico del sample)")), false);
             proc.updateHostDisplay();
         }
+    };
+
+    // "Aplicar a todos": while ON, the Trim knob writes the same % to every sample (and samples
+    // added later inherit it). Turning it ON immediately applies the selected sample's value to all.
+    trimAllSwitch.onChange = [this] (bool on)
+    {
+        eng.globals.trimLinkAll.store (on, std::memory_order_relaxed);
+        if (on)
+        {
+            const int ui = selectedUiIndex();
+            if (ui >= 0)
+            {
+                const float pct = eng.slotAt (ui).params.trimPct.load (std::memory_order_relaxed);
+                eng.setSlotTrim (ui, pct);
+                showStatus (theme::u8 ("Aplicar a todos activado: Trim ") + juce::String ((int) std::lround (pct))
+                                + theme::u8 (" % aplicado a los ") + juce::String (eng.getNumSlots())
+                                + theme::u8 (" samples"), false);
+            }
+            else
+            {
+                showStatus (theme::u8 ("Aplicar a todos activado: el pr\u00F3ximo Trim se aplicar\u00E1 a todos los samples"), false);
+            }
+            waveform.refresh();
+            listPanel.refresh();
+        }
+        else
+        {
+            showStatus (theme::u8 ("Aplicar a todos desactivado: Trim solo afecta al sample seleccionado"), false);
+        }
+        proc.updateHostDisplay();
     };
 
     modeSwitch.onChange = [this] (int idx)
@@ -299,6 +333,7 @@ void ShotSamplerEditor::syncGlobalControls()
     randomSwitch.setState (eng.globals.randomMode.load(), false);
     repeatSwitch.setState (eng.globals.allowRepeat.load(), false);
     fadeSwitch.setState (eng.globals.fadeEnabled.load(), false);
+    trimAllSwitch.setState (eng.globals.trimLinkAll.load(), false);
 
     fadeKnob.setValue (eng.globals.fadeMs.load(), false);
     doubleHitKnob.setValue (eng.globals.doubleHitMs.load(), false);
@@ -872,9 +907,10 @@ void ShotSamplerEditor::resized()
     trimKnob.setBounds      (sp.getX() + 360, sp.getY() + 8, 68, 96);
 
     const int rx = sp.getX() + kSampleRightX;
-    modeSwitch.setBounds    (rx, sp.getY() + 15, kSampleRightW, 26);
-    reverseSwitch.setBounds (rx, sp.getY() + 52, kSampleRightW, 20);
-    gateSwitch.setBounds    (rx, sp.getY() + 78, kSampleRightW, 20);
+    modeSwitch.setBounds     (rx, sp.getY() + 15, kSampleRightW, 26);
+    trimAllSwitch.setBounds  (rx, sp.getY() + 45, kSampleRightW, 20);
+    reverseSwitch.setBounds  (rx, sp.getY() + 67, kSampleRightW, 20);
+    gateSwitch.setBounds     (rx, sp.getY() + 89, kSampleRightW, 20);
 }
 
 // ================================================================================================
@@ -938,7 +974,7 @@ void ShotSamplerEditor::paint (juce::Graphics& g)
         g.setFont (theme::font (10.0f));
         const juce::String hints =
             theme::u8 ("C5 = pitch original: el pitch sigue la nota MIDI. En Resample cambia el pitch y la duraci\u00F3n; en Stretch cambia el pitch manteniendo la duraci\u00F3n (Time 50\u2013200 %, solo en Stretch).\n"
-                       "Trim (0\u2013100 %, por defecto 50 %): recorta f\u00EDsicamente el sample quitando el silencio del inicio y del final, como el TRIM de FL Studio: 0 % = sample completo; 50 % = umbral \u221260 dB (recorte autom\u00E1tico); 100 % = m\u00E1s agresivo (\u221224 dB). La onda se recalcula sobre el sample recortado y los tiradores de inicio/fin quedan en sus extremos; arr\u00E1stralos para recortar a mano.\n"
+                       "Trim (0\u2013100 %, por defecto 50 %): recorta f\u00EDsicamente el sample quitando el silencio del inicio y del final, como el TRIM de FL Studio: 0 % = sample completo; 50 % = umbral \u221260 dB (recorte autom\u00E1tico); 100 % = m\u00E1s agresivo (\u221224 dB). La onda se recalcula sobre el sample recortado y los tiradores de inicio/fin quedan en sus extremos; arr\u00E1stralos para recortar a mano. Activa \u00AB Aplicar a todos \u00BB (junto al knob) para que el mismo Trim % se aplique a todos los samples a la vez (los nuevos tambi\u00E9n lo heredan).\n"
                        "Inicio RND: cada disparo empieza entre 0 y X ms m\u00E1s adelante que el tirador de inicio, al azar. Fade RND: los \u00FAltimos 0\u2013X ms antes del final hacen un fade-out de duraci\u00F3n aleatoria en cada disparo (zonas rayadas en la onda). Curva RND (0 % = coseno suave; m\u00E1s % = fade m\u00E1s pronunciado) define su forma y solo se activa con Fade RND mayor que 0.\n"
                        "Clic en un sample: seleccionar y escuchar. Arrastra una fila para reordenar la lista (orden manual). Clic derecho: reemplazar archivo, reiniciar par\u00E1metros, eliminar o volver a ordenar por nombre.");
         g.drawFittedText (hints, juce::Rectangle<int> (sp.getX() + 16, sp.getY() + 114, sp.getWidth() - 32, sp.getHeight() - 120),

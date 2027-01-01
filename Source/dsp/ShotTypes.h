@@ -78,6 +78,7 @@ namespace shotsampler
         std::atomic<float> startRandomMs { 0.0f };   // 0 .. 200: random start offset added to Start, in ms of the sample
         std::atomic<float> fadeRandomMs  { 0.0f };   // 0 .. 500: random fade-out length at the end of the sample, in ms
         std::atomic<float> fadeRandomCurve { 0.0f }; // 0 .. 100 (%): Fade RND shape emphasis (0 = raised cosine, 100 = max pronounced)
+        std::atomic<bool>  trimLinkAll  { false };   // "Aplicar a todos": the Trim knob sets the same % on every sample
     };
 
     /**

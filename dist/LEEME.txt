@@ -1,4 +1,4 @@
-ShotSampler 1.2.0 - Sampler VST3 gratuito para FL Studio (Windows x64)
+ShotSampler 1.2.1 - Sampler VST3 gratuito para FL Studio (Windows x64)
 =====================================================================
 
 Que es
@@ -7,6 +7,15 @@ Instrumento VST3 con hasta 30 samples (WAV, AIFF, FLAC, MP3, OGG y WavPack .wv) 
 mediante fade, ventana de doble golpe, disparo secuencial o aleatorio, gate por nota, pitch
 cromatico, Resample/Stretch, Trim con corte fisico del sample (estilo FL Studio), Fade RND con
 Curva RND y edicion por sample en una sola ventana. Gratis.
+
+Novedades de la 1.2.1
+---------------------
+- Nuevo interruptor "Aplicar a todos" junto al knob Trim: al activarlo se aplica al momento el
+  mismo Trim % del sample seleccionado a TODOS los samples (recorte fisico de cada uno, sin mover
+  sus tiradores). Mientras esta activo, girar Trim cambia todos los samples a la vez y los samples
+  nuevos heredan ese mismo valor. Al desactivarlo, cada sample conserva su Trim y el knob vuelve a
+  afectar solo al seleccionado. El estado del interruptor se guarda (estado v9).
+- Los proyectos v8 (1.2.0) cargan con el interruptor desactivado y su Trim guardado.
 
 Novedades de la 1.2.0
 ---------------------

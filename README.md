@@ -33,7 +33,7 @@ gratuitas como ShotSampler. ¡Gracias!
 
 ### Opción A — Instalador automático (recomendada)
 
-1. Descarga **[ShotSampler-v1.2.0-Windows-x64.zip](https://github.com/jmvdsoler/ShotSampler/releases/download/v1.2.0/ShotSampler-v1.2.0-Windows-x64.zip)** (o descarga el repositorio y descomprímelo).
+1. Descarga **[ShotSampler-v1.2.1-Windows-x64.zip](https://github.com/jmvdsoler/ShotSampler/releases/download/v1.2.1/ShotSampler-v1.2.1-Windows-x64.zip)** (o descarga el repositorio y descomprímelo).
 2. **Cierra FL Studio por completo.**
 3. Descomprime el ZIP en una carpeta y ejecuta **`Instalar en FL Studio.cmd`**.
 4. Acepta el aviso de permisos de administrador (UAC): el instalador copia `ShotSampler.vst3` a
@@ -87,13 +87,14 @@ Cierra FL Studio y copia la carpeta `ShotSampler.vst3` (de `dist/` o del ZIP) a
 - **Gate, Trim, Reverse y más:** gate por nota con release global; un único knob **Trim** (0–100 %,
   estilo FL Studio) que **corta físicamente el sample** (no mueve los tiradores): quita el silencio
   del inicio y del final y la onda se recalcula sobre el sample recortado, con *Start / End* siempre
-  en sus extremos; reverse, trim manual con tiradores *Start / End*, ganancia, pan, randomizadores de
-  inicio (*Inicio RND*) y de final (*Fade RND* con **Curva RND** para hacer el fade-out más
-  pronunciado), velocity y master.
+  en sus extremos; interruptor **Aplicar a todos** junto al knob para poner el mismo Trim % en todos
+  los samples a la vez; reverse, trim manual con tiradores *Start / End*, ganancia, pan,
+  randomizadores de inicio (*Inicio RND*) y de final (*Fade RND* con **Curva RND** para hacer el
+  fade-out más pronunciado), velocity y master.
 - **Motor en tiempo real:** el hilo de audio no asigna memoria, no bloquea y no hace E/S; el audio
   decodificado es inmutable, la ventana de recorte del sample se publica con un único atómico de
   64 bits, las voces retiradas se liberan tras 3 s de gracia y el orden se publica con un *seqlock*.
-- **Verificación:** 716 comprobaciones offline, pluginval strictness 5 (SUCCESS) y un banco de métricas
+- **Verificación:** 805 comprobaciones offline, pluginval strictness 5 (SUCCESS) y un banco de métricas
   de artefactos para Stretch/Resample (ver sección 5).
 
 ## 3. Uso rápido
@@ -104,8 +105,11 @@ Cierra FL Studio y copia la carpeta `ShotSampler.vst3` (de `dist/` o del ZIP) a
    automáticamente** al cargar con el knob **Trim** (50 % por defecto): el silencio del inicio y del
    final se **corta del propio sample**, la onda se recalcula sobre el sample recortado y los
    tiradores *Start / End* quedan en sus extremos (no se mueven). Si aún queda silencio o ruido de
-   fondo, sube **Trim** (hasta 100 %); con `0 %` el sample se reproduce completo. También puedes
-   afinar a mano con los tiradores *Start / End*. **Quitar todo** (junto a
+   fondo, sube **Trim** (hasta 100 %); con `0 %` el sample se reproduce completo. Para poner el mismo
+   Trim % en todos los samples a la vez, activa **Aplicar a todos** (junto al knob): se aplica al
+   momento el valor del sample seleccionado a toda la lista y, mientras esté activo, girar **Trim**
+   cambia todos a la vez (los samples nuevos heredan ese valor). También puedes afinar a mano con
+   los tiradores *Start / End*. **Quitar todo** (junto a
    *+ Añadir*) vacía la lista completa tras pedir confirmación. Formatos: WAV, AIFF, FLAC, MP3, OGG
    y **WavPack (`.wv`)**, el formato de los packs de FL Studio (p. ej. `Data\Patches\Packs\...`).
    Para reordenar la lista a mano, **arrastra una fila** y suéltala en la posición deseada (se muestra
@@ -154,7 +158,8 @@ Cierra FL Studio y copia la carpeta `ShotSampler.vst3` (de `dist/` o del ZIP) a
 | **Cents** | −100 … +100 | Ajuste fino. |
 | **Time** | 50 … 200 % | Solo activo en **Stretch** (en Resample la duración va ligada al pitch). |
 | **Modo** | Resample / Stretch | *Resample*: varispeed con interpolación sinc polifásica y anti-alias al subir pitch (cambia pitch y duración). *Stretch*: vocoder de fase con bloqueo de fase por picos + resample sinc (cambia pitch manteniendo duración, o duración manteniendo pitch). Ver *Calidad del modo Stretch*. |
-| **Trim** | 0–100 % (def. **50 %**) | **Un único knob, como el TRIM de FL Studio, que corta el sample físicamente** (no mueve los tiradores *Start / End*). `0 %` = sin recorte (sample completo). Por encima de 0 % sube el umbral de detección de silencio respecto al pico del sample: justo por encima de 0 % solo quita casi-silencio (−100 dB); **50 % = −60 dB** (recorte automático clásico, activo al cargar); **100 % = −24 dB** (lo más agresivo: también quita ruidos de fondo y colas bajas). Se considera audible lo que supera el umbral (con suelo absoluto de −100 dBFS: un sample silencioso se queda entero) y se dejan 2 ms de margen a cada lado para no cortar ataques ni colas. El sample recortado es el que se dibuja en la onda y el que suena (su duración en la cabecera cambia); si el ruido de fondo supera el umbral, el corte no se nota hasta que subes el knob. Los tiradores *Start / End* siguen siendo el recorte manual dentro del sample ya recortado: se quedan donde estén al mover **Trim** (si no los has movido, en los extremos). *Reiniciar parámetros* lo devuelve a 50 % y los tiradores a 0 / 1. Se guarda por sample en el estado (v8). |
+| **Trim** | 0–100 % (def. **50 %**) | **Un único knob, como el TRIM de FL Studio, que corta el sample físicamente** (no mueve los tiradores *Start / End*). `0 %` = sin recorte (sample completo). Por encima de 0 % sube el umbral de detección de silencio respecto al pico del sample: justo por encima de 0 % solo quita casi-silencio (−100 dB); **50 % = −60 dB** (recorte automático clásico, activo al cargar); **100 % = −24 dB** (lo más agresivo: también quita ruidos de fondo y colas bajas). Se considera audible lo que supera el umbral (con suelo absoluto de −100 dBFS: un sample silencioso se queda entero) y se dejan 2 ms de margen a cada lado para no cortar ataques ni colas. El sample recortado es el que se dibuja en la onda y el que suena (su duración en la cabecera cambia); si el ruido de fondo supera el umbral, el corte no se nota hasta que subes el knob. Los tiradores *Start / End* siguen siendo el recorte manual dentro del sample ya recortado: se quedan donde estén al mover **Trim** (si no los has movido, en los extremos). *Reiniciar parámetros* lo devuelve a 50 % y los tiradores a 0 / 1. Se guarda por sample en el estado (v9). |
+| **Aplicar a todos** (interruptor) | **Junto al knob Trim.** OFF = Trim solo afecta al sample seleccionado. ON = el valor de Trim del sample seleccionado se aplica **inmediatamente a todos los samples** (recorte físico de cada uno, con sus tiradores intactos) y, mientras esté activo, mover el knob Trim pone ese mismo % en todos a la vez. Los samples que añadas con el interruptor activo heredan el Trim compartido. Al apagarlo, cada sample conserva su valor y el knob vuelve a afectar solo al seleccionado. El estado del interruptor se guarda (v9); los proyectos anteriores cargan con él desactivado. |
 | **Reverse** | on/off | Invierte la reproducción del sample (y del recorte). |
 | **Gate · duración de nota** | on/off | ON = el sample suena solo mientras dura la nota (se corta con el fade de *Release*). OFF = one-shot. |
 | **Start / End** | tiradores sobre la onda | Recorte; doble clic (o clic con el botón central del ratón) en un tirador lo reinicia. |
@@ -227,9 +232,10 @@ la energía residual (artefactos) en dB respecto a la señal:
   vuelven a decodificar al abrir el proyecto.
 - El estado del plugin (`.flp`, presets `.fst` / `.vstpreset`) **incrusta el audio original** de cada
   sample, además de todos los parámetros y colores: el proyecto abre aunque muevas o borres los archivos.
-- El estado guarda por sample el knob **Trim** (versión 8) y los tiradores *Start / End* relativos al
-  sample ya recortado. Los proyectos de versiones anteriores (v1–v7) se migran al cargar: su región
-  guardada (los antiguos marcadores) se convierte en el corte físico del sample, con la misma
+- El estado guarda por sample el knob **Trim** (v8), los tiradores *Start / End* relativos al sample
+  ya recortado y el interruptor **Aplicar a todos** (v9). Los proyectos v8 (1.2.0) cargan con el
+  interruptor desactivado y su Trim guardado. Los proyectos anteriores (v1–v7) se migran al cargar: su
+  región guardada (los antiguos marcadores) se convierte en el corte físico del sample, con la misma
   reproducción; el knob queda a 50 % si el Trim estaba activo, o a 0 % si estaba desactivado.
 - En modo automático la lista se ordena por nombre natural (al añadir uno nuevo se recoloca sola); tras
   arrastrar una fila pasa a orden manual y los nuevos se añaden al final hasta pulsar *Reordenar por
@@ -289,7 +295,7 @@ Source/
     SampleListPanel.h/.cpp lista con chips de color, badges, × por fila y scroll
   PluginProcessor.h/.cpp AudioProcessor (VST3) + estado
   PluginEditor.h/.cpp    ventana única redimensionable (980×640 mín.), drag & drop, timer de refresco
-Tests/EngineTests.cpp    pruebas offline del motor (716 comprobaciones)
+Tests/EngineTests.cpp    pruebas offline del motor (805 comprobaciones)
 Tools/StretchQuality.cpp banco de calidad de Stretch/Resample (métricas de artefactos)
 CMakeLists.txt           plugin VST3 + app Standalone + librería Core + tests + banco de calidad
 build.ps1                compila, testea y actualiza dist\ (descarga JUCE 8.0.15 si falta)
@@ -315,8 +321,8 @@ LICENSE                  GNU AGPL v3.0
 
 ## 5. Verificación realizada
 
-- **Tests offline** (`ShotSamplerTests.exe`): 716 comprobaciones (alguna es condicional según el
-  valor aleatorio del disparo; 714–716 en la práctica), 0 fallos. Cubren orden natural, **orden manual** (mover filas, modo
+- **Tests offline** (`ShotSamplerTests.exe`): 805 comprobaciones (alguna es condicional según el
+  valor aleatorio del disparo; 803–805 en la práctica), 0 fallos. Cubren orden natural, **orden manual** (mover filas, modo
   manual con nuevos al final, reemplazo que conserva posición, borrado, round-trip del estado con el
   flag manual, vuelta a orden por nombre, reset con *Quitar todo*, estados v1–v7 sin los campos nuevos),
   **Trim físico estilo FL Studio** (`computeAutoTrimSamples`/`computeAutoTrim`: silencio inicial/final,
@@ -329,9 +335,18 @@ LICENSE                  GNU AGPL v3.0
   tono + 2 ms; 100 % = −24 dB corta más la cola de un one-shot sin tocar el ataque), clamp 0–100 %,
   el corte nunca se vacía (ráfaga de 0,1 ms + márgenes = 197 muestras), *Reiniciar parámetros* vuelve
   a 50 % y Start/End 0/1, reemplazar archivo mantiene el knob y corta el archivo nuevo, round-trip
-  del estado v8 con Trim + tiradores manuales relativos al sample cortado; proyectos v4–v7 migran su
+  del estado v9 con Trim + tiradores manuales relativos al sample cortado; proyectos v4–v7 migran su
   región guardada —los viejos marcadores Start/End— a la ventana de corte físico con el mismo audio
-  reproducible, y los v6/v7 con Trim OFF conservan el sample completo y sus marcadores),
+  reproducible, los v6/v7 con Trim OFF conservan el sample completo y sus marcadores, y un estado v8
+  carga su trimPct con los tiradores intactos y el interruptor nuevo desactivado),
+  **Aplicar a todos** (con el enlace desactivado, cambiar Trim en un sample no toca a los demás;
+  al activarlo, el valor del sample seleccionado se aplica a todos: un sample con ruido de fondo a
+  −41,9 dB que a 50 % no se cortaba pasa a quedar cortado a 80 %, y los samples con silencio digital
+  recalculan su corte; mover el knob en cualquier sample cambia todos a la vez; 100 % y 0 % se aplican
+  a todos; los tiradores manuales de cada sample no se mueven; con el enlace activo, un sample nuevo
+  hereda el Trim compartido —a 60 % conserva el ruido, a 80 % se corta ya al añadirse—; al desactivar
+  el enlace, el knob vuelve a afectar solo al seleccionado y los demás conservan su valor; el flag
+  `trimLinkAll` se guarda y se carga en el estado v9),
   **WavPack** (extensión `.wv`, decodificación real de 8 archivos del pack de FL Studio —mono y
   estéreo, simple y multibloque—, bytes originales conservados, reproducción en el motor y
   round-trip del estado re-decodificando por mágico `wvpk`),
@@ -348,11 +363,12 @@ LICENSE                  GNU AGPL v3.0
   clamp cuando el rango supera la región, sin atenuar el ataque, con Time 120 % el fade dura 1,2× y acaba
   en el *End* estirado, Reverse, combinación con Inicio RND, 0 = sin fade, **Curva RND**: 0 % = coseno
   original, 50 % = exponente 2,5 y 100 % = exponente 4 con los valores esperados al 25 % y 50 % del
-  fade, la duración aleatoria no cambia, sin efecto con Fade RND = 0 y round-trip en estado v8),
+  fade, la duración aleatoria no cambia, sin efecto con Fade RND = 0 y round-trip en estado v9),
   **Quitar todo**
   (vacía la lista, no corta la voz en curso, el motor sigue usable y el estado vacío se guarda/carga)
-  y compatibilidad con estados v1–v7 (proyectos guardados con versiones anteriores: v1–v4 con Trim
-  por defecto, v5–v7 con su flag, Fade RND/Curva RND y campos antiguos de trim leídos y migrados).
+  y compatibilidad con estados v1–v8 (proyectos guardados con versiones anteriores: v1–v4 con Trim
+  por defecto, v5–v7 con su flag, Fade RND/Curva RND y campos antiguos de trim leídos y migrados;
+  v8 con trimPct y Start/End relativos al sample cortado).
 - **Banco de calidad** (`ShotSamplerQuality.exe`): tabla de artefactos antes/después incluida en
   *Calidad del modo Stretch*.
 - **pluginval v1.0.4, strictness 5** sobre el VST3 final: **SUCCESS** (incluye validador oficial
@@ -379,7 +395,13 @@ LICENSE                  GNU AGPL v3.0
   recorte)»); el clic central devuelve el knob a 50 %; con Start movido a mano a ~0,21 y Trim a
   100 % el tirador se queda exactamente donde estaba (no se mueve con el recorte) mientras la onda
   pasa a 0,75 s y «Recorte» muestra 0,59 s; también se comprobó la migración de un estado guardado
-  de la versión anterior.
+  de la versión anterior. En la versión 1.2.1 se comprobó el interruptor **Aplicar a todos** en la
+  app real: con el sample 5 («Noise Floor Tail», 3,00 s a 50 %) seleccionado se activa el interruptor
+  (naranja) y el estado muestra «Trim 50 % aplicado a los 5 samples»; al subir Trim a 100 % el
+  estado indica «recorte físico en todos los samples» y, al seleccionar el sample 5, su onda ya está
+  cortada a 0,75 s con Trim 100 % y los tiradores en los extremos; al apagar el interruptor, poner
+  Trim a 0 % en el sample 1 (vuelve a 1,00 s con su silencio inicial) y seleccionar de nuevo el
+  sample 5, este sigue a Trim 100 % y 0,75 s (el cambio ya no le afecta).
 
 ## 6. Comprobación manual en FL Studio
 
