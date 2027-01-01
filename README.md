@@ -4,8 +4,8 @@
 
 Instrumento **VST3 gratuito** para FL Studio (Windows x64): un *layer / sampler* de hasta 30 samples con
 **choke con fade**, **ventana de doble golpe**, **modo secuencial o random**, **gate por nota**,
-**Resample / Stretch (vocoder de fase con bloqueo de fase)**, **recorte automático del silencio (Trim)** y
-edición individual integrada en una sola ventana.
+**Resample / Stretch (vocoder de fase con bloqueo de fase)**, **recorte automático del silencio (Trim + Trim extra)**
+y edición individual integrada en una sola ventana. **Gratis.**
 
 - Motor y UI: **C++20 + JUCE 8.0.15** (CMake, MSVC).
 - Formato: **VST3 instrumento** (categorías *Instrument / Sampler*). También se compila una app
@@ -33,7 +33,7 @@ gratuitas como ShotSampler. ¡Gracias!
 
 ### Opción A — Instalador automático (recomendada)
 
-1. Descarga **[ShotSampler-v1.0.0-Windows-x64.zip](https://github.com/jmvdsoler/ShotSampler/releases/download/v1.0.0/ShotSampler-v1.0.0-Windows-x64.zip)** (o descarga el repositorio y descomprímelo).
+1. Descarga **[ShotSampler-v1.1.0-Windows-x64.zip](https://github.com/jmvdsoler/ShotSampler/releases/download/v1.1.0/ShotSampler-v1.1.0-Windows-x64.zip)** (o descarga el repositorio y descomprímelo).
 2. **Cierra FL Studio por completo.**
 3. Descomprime el ZIP en una carpeta y ejecuta **`Instalar en FL Studio.cmd`**.
 4. Acepta el aviso de permisos de administrador (UAC): el instalador copia `ShotSampler.vst3` a
@@ -75,7 +75,8 @@ Cierra FL Studio y copia la carpeta `ShotSampler.vst3` (de `dist/` o del ZIP) a
   cents.
 - **Secuencial o Random:** en secuencial recorre `1→2→…→N→1`; en Random usa una *bolsa aleatoria*
   (baraja todos los samples sin repetir ninguno hasta agotarla y nunca el mismo dos veces seguidas), con
-  la opción *Permitir repetir* para azar puro.
+  la opción *Permitir repetir* para azar puro. *Permitir repetir* solo se habilita cuando **Random**
+  está activado; con Random apagado aparece deshabilitado y no responde a clics.
 - **Choke con fade y doble golpe:** al disparar un sample nuevo, las voces anteriores se apagan con un
   fade de coseno (`Fade entre samples`, 0–500 ms) mientras el nuevo entra al 100 %, sin fade-in. Si el
   disparo cae dentro de la *Ventana de doble golpe* (0–300 ms), la voz anterior usa solo un micro-fade
@@ -84,12 +85,14 @@ Cierra FL Studio y copia la carpeta `ShotSampler.vst3` (de `dist/` o del ZIP) a
   pitch y duración). *Stretch* usa un vocoder de fase con bloqueo de fase por picos + sinc (cambia pitch
   manteniendo la duración, o duración manteniendo pitch, con *Time* 50–200 %).
 - **Gate, Trim, Reverse y más:** gate por nota con release global, recorte automático del silencio al
-  cargar (Trim, ON por defecto), reverse, trim manual con tiradores *Start / End*, ganancia, pan,
-  randomizadores de inicio (*Inicio RND*) y de final (*Fade RND*), velocity y master.
+  cargar (Trim, ON por defecto) con **Trim extra** (0–100 ms adicionales por delante y por detrás),
+  reverse, trim manual con tiradores *Start / End*, ganancia, pan, randomizadores de inicio
+  (*Inicio RND*) y de final (*Fade RND* con **Curva RND** para hacer el fade-out más pronunciado),
+  velocity y master.
 - **Motor en tiempo real:** el hilo de audio no asigna memoria, no bloquea y no hace E/S; los samples
   son inmutables, las voces retiradas se liberan tras 3 s de gracia y el orden se publica con un
   *seqlock*.
-- **Verificación:** 505 comprobaciones offline, pluginval strictness 5 (SUCCESS) y un banco de métricas
+- **Verificación:** 573 comprobaciones offline, pluginval strictness 5 (SUCCESS) y un banco de métricas
   de artefactos para Stretch/Resample (ver sección 5).
 
 ## 3. Uso rápido
@@ -98,8 +101,9 @@ Cierra FL Studio y copia la carpeta `ShotSampler.vst3` (de `dist/` o del ZIP) a
    plugin, o pulsa **+ Añadir**. Se ordenan solos por nombre (orden natural: `Kick 2` antes que
    `Kick 10`), cada uno recibe un color aleatorio y como máximo hay 30. Cada sample se **recorta
    automáticamente** al cargar (interruptor **Trim**, activado por defecto): se elimina el silencio
-   del inicio y del final y la onda muestra el recorte; puedes desactivar Trim en un sample para
-   reproducirlo entero o ajustar los tiradores *Start / End* a mano. **Quitar todo** (junto a
+   del inicio y del final y la onda muestra el recorte; si aún queda silencio al principio, sube el
+   knob **Trim extra** (0–100 ms) para recortar más por delante y por detrás. Puedes desactivar Trim
+   en un sample para reproducirlo entero o ajustar los tiradores *Start / End* a mano. **Quitar todo** (junto a
    *+ Añadir*) vacía la lista completa tras pedir confirmación. Formatos: WAV, AIFF, FLAC, MP3, OGG
    y **WavPack (`.wv`)**, el formato de los packs de FL Studio (p. ej. `Data\Patches\Packs\...`).
    Para reordenar la lista a mano, **arrastra una fila** y suéltala en la posición deseada (se muestra
@@ -127,7 +131,7 @@ Cierra FL Studio y copia la carpeta `ShotSampler.vst3` (de `dist/` o del ZIP) a
 | Control | Qué hace |
 |---|---|
 | **Random** (interruptor) | ON = aleatorio; OFF = secuencial `1→2→…→N→1`. |
-| **Permitir repetir** | Solo en Random. OFF = *bolsa aleatoria*: no se repite ningún sample hasta que hayan sonado todos y nunca sale el mismo dos veces seguidas. ON = azar puro: cualquier sample en cada disparo, pudiendo repetirse. |
+| **Permitir repetir** | **Solo disponible con Random activado** (con Random apagado el interruptor aparece atenuado y no se puede pulsar). OFF = *bolsa aleatoria*: no se repite ningún sample hasta que hayan sonado todos y nunca sale el mismo dos veces seguidas. ON = azar puro: cualquier sample en cada disparo, pudiendo repetirse. |
 | **Fade entre samples** | ON = al disparar un sample nuevo, los anteriores se apagan con el *Fade* y el nuevo entra al 100 % (sin fade-in). OFF = corte seco instantáneo. |
 | **Fade** (0–500 ms, def. 30) | Duración del fade-out del sample anterior. |
 | **Doble golpe** (0–300 ms, def. 80) | Si el disparo llega dentro de esta ventana respecto al disparo anterior (doble kick / hat), el sample anterior usa solo un micro-fade anti-click de ~3 ms en lugar del fade completo. `0` lo desactiva. |
@@ -135,7 +139,8 @@ Cierra FL Studio y copia la carpeta `ShotSampler.vst3` (de `dist/` o del ZIP) a
 | **Velocity** (0–100 %, def. 70) | Cuánto afecta la velocity MIDI al volumen (100 % → lineal; 0 % → se ignora). |
 | **Master** (±dB) | Volumen general de salida. |
 | **Inicio RND** (0–200 ms, def. 0) | Randomizador de inicio para todos los samples: en cada disparo el sample empieza entre 0 y X ms **más adelante** que el tirador de *Start*, con un valor aleatorio nuevo cada vez (uniforme). No mueve el tirador ni cambia la onda; el offset se aplica solo en ese disparo y nunca pasa del tirador de *End* (si el rango es mayor que la región recortada, se limita a su último sample). En la onda, la zona rayada «RND X ms» muestra el rango posible. `0` = desactivado. |
-| **Fade RND** (0–500 ms, def. 0) | Randomizador de final para todos los samples: en cada disparo, los últimos 0–X ms antes del tirador de *End* hacen un **fade-out de duración aleatoria** (uniforme entre 0 y X ms) con curva de coseno realzado, que siempre termina justo en el *End*. El ataque y el resto del sample suenan a nivel completo; el fade se mide en tiempo del sample (como los tiradores), así que con *Time* al 120 % el fade dura 1,2× en tiempo real, y en modo Reverse se aplica al final de la reproducción. En la onda, la zona rayada «FADE RND X ms» (a la izquierda de *End*; junto a *Start* si el sample está en Reverse) muestra el rango. `0` = desactivado. |
+| **Fade RND** (0–500 ms, def. 0) | Randomizador de final para todos los samples: en cada disparo, los últimos 0–X ms antes del tirador de *End* hacen un **fade-out de duración aleatoria** (uniforme entre 0 y X ms) con curva de coseno realzado (o la forma que marque **Curva RND**), que siempre termina justo en el *End*. El ataque y el resto del sample suenan a nivel completo; el fade se mide en tiempo del sample (como los tiradores), así que con *Time* al 120 % el fade dura 1,2× en tiempo real, y en modo Reverse se aplica al final de la reproducción. En la onda, la zona rayada «FADE RND X ms» (a la izquierda de *End*; junto a *Start* si el sample está en Reverse) muestra el rango. `0` = desactivado. |
+| **Curva RND** (0–100 %, def. 0) | Forma del fade-out de **Fade RND**: `0 %` = coseno realzado suave (comportamiento clásico); cuanto más alto, **más pronunciado** es el fade (empieza a caer antes y baja más rápido en la misma duración). Matemáticamente la curva de coseno se eleva a `1 + 3·curva/100` (1× en 0 %, 4× en 100 %); la duración aleatoria de Fade RND no cambia. **Solo está habilitado si Fade RND > 0**; con Fade RND en 0 aparece atenuado, no responde a clics y no afecta al sonido. |
 
 ### Controles por sample (panel inferior derecho)
 
@@ -147,7 +152,8 @@ Cierra FL Studio y copia la carpeta `ShotSampler.vst3` (de `dist/` o del ZIP) a
 | **Cents** | −100 … +100 | Ajuste fino. |
 | **Time** | 50 … 200 % | Solo activo en **Stretch** (en Resample la duración va ligada al pitch). |
 | **Modo** | Resample / Stretch | *Resample*: varispeed con interpolación sinc polifásica y anti-alias al subir pitch (cambia pitch y duración). *Stretch*: vocoder de fase con bloqueo de fase por picos + resample sinc (cambia pitch manteniendo duración, o duración manteniendo pitch). Ver *Calidad del modo Stretch*. |
-| **Trim** | on/off (**ON por defecto**) | Auto-recorte del silencio: al cargar cualquier sample (arrastrar, *+ Añadir* o reemplazar archivo) se quitan automáticamente el silencio inicial y final, y los tiradores *Start / End* se colocan sobre la parte audible. Detecta como audible todo lo que supera −60 dB respecto al pico del sample (con suelo absoluto de −100 dBFS: un sample silencioso se queda entero) y deja 2 ms de margen a cada lado para no cortar ataques ni colas. El resultado se ve en la onda («Recorte: x s») y los tiradores se pueden seguir moviendo a mano. Si lo apagas, el sample se reproduce completo (Start 0 / End 1); si lo vuelves a encender, se recalcula el recorte automático. *Reiniciar parámetros* lo devuelve a ON. |
+| **Trim** | on/off (**ON por defecto**) | Auto-recorte del silencio: al cargar cualquier sample (arrastrar, *+ Añadir* o reemplazar archivo) se quitan automáticamente el silencio inicial y final, y los tiradores *Start / End* se colocan sobre la parte audible. Detecta como audible todo lo que supera −60 dB respecto al pico del sample (con suelo absoluto de −100 dBFS: un sample silencioso se queda entero) y deja 2 ms de margen a cada lado para no cortar ataques ni colas. El resultado se ve en la onda («Recorte: x s») y los tiradores se pueden seguir moviendo a mano. Si lo apagas, el sample se reproduce completo (Start 0 / End 1); si lo vuelves a encender, se recalcula el recorte automático (incluido Trim extra). *Reiniciar parámetros* lo devuelve a ON con Trim extra a 0. |
+| **Trim extra** | 0–100 ms (def. 0) | Recorte adicional **solo con Trim activado** (con Trim apagado el knob aparece atenuado y no responde): quita X ms extra del inicio **y** del final después del recorte automático, moviendo los tiradores *Start / End* (+X ms al inicio, −X ms al final). Útil si el auto-trim aún deja un poco de silencio por delante. La región nunca se vacía: si X supera la mitad del recorte, queda un mínimo de 1 muestra centrada. Se guarda por sample en el estado (v6); *Reiniciar parámetros* lo pone a 0. |
 | **Reverse** | on/off | Invierte la reproducción del sample (y del recorte). |
 | **Gate · duración de nota** | on/off | ON = el sample suena solo mientras dura la nota (se corta con el fade de *Release*). OFF = one-shot. |
 | **Start / End** | tiradores sobre la onda | Recorte; doble clic (o clic con el botón central del ratón) en un tirador lo reinicia. |
@@ -301,16 +307,20 @@ LICENSE                  GNU AGPL v3.0
 
 ## 5. Verificación realizada
 
-- **Tests offline** (`ShotSamplerTests.exe`): unas 505 comprobaciones (alguna es condicional según el
-  valor aleatorio del disparo), 0 fallos. Cubren orden natural, **orden manual** (mover filas, modo
+- **Tests offline** (`ShotSamplerTests.exe`): unas 573 comprobaciones (alguna es condicional según el
+  valor aleatorio del disparo; 571–573 en la práctica), 0 fallos. Cubren orden natural, **orden manual** (mover filas, modo
   manual con nuevos al final, reemplazo que conserva posición, borrado, round-trip del estado con el
-  flag manual, vuelta a orden por nombre, reset con *Quitar todo*, estados v1–v4 sin flag),
+  flag manual, vuelta a orden por nombre, reset con *Quitar todo*, estados v1–v5 sin los campos nuevos),
   **Trim automático** (`computeAutoTrim`: silencio inicial/final, margen de 2 ms, umbral relativo al
   pico, DC negativo, sample silencioso intacto, material completo sin recortar; en el motor: todos
   los samples cargados quedan recortados por defecto, la reproducción empieza en la parte audible,
   Trim OFF reproduce el sample completo, Trim ON recalcula, *Reiniciar parámetros* lo devuelve a ON,
-  reemplazar archivo respeta el interruptor y el estado v5 guarda el flag y la región; proyectos v4
-  cargan con Trim ON y su región guardada),
+  reemplazar archivo respeta el interruptor y el estado v6 guarda el flag, Trim extra y la región;
+  proyectos v4/v5 cargan con Trim ON, Trim extra 0 y su región guardada),
+  **Trim extra** (recorte adicional simétrico de 10 ms en el inicio y en el final, la reproducción
+  empieza ya dentro del sonido y dura 20 ms menos, límites 0–100 ms, se ignora con Trim OFF y se
+  reaplica con Trim ON, la región nunca se vacía aunque X supere el recorte, *Reiniciar parámetros*
+  lo pone a 0, round-trip en estado v6, clamp en carga),
   **WavPack** (extensión `.wv`, decodificación real de 8 archivos del pack de FL Studio —mono y
   estéreo, simple y multibloque—, bytes originales conservados, reproducción en el motor y
   round-trip del estado re-decodificando por mágico `wvpk`),
@@ -325,16 +335,19 @@ LICENSE                  GNU AGPL v3.0
   al tirador de Start, con reverse, clamp al final de la región, 0 = sin offset), **Fade RND** (curva de
   coseno 25 %/50 %/75 %, duración aleatoria uniforme en [0, X] por disparo, siempre termina en el *End*,
   clamp cuando el rango supera la región, sin atenuar el ataque, con Time 120 % el fade dura 1,2× y acaba
-  en el *End* estirado, Reverse, combinación con Inicio RND, 0 = sin fade), **Quitar todo**
+  en el *End* estirado, Reverse, combinación con Inicio RND, 0 = sin fade, **Curva RND**: 0 % = coseno
+  original, 50 % = exponente 2,5 y 100 % = exponente 4 con los valores esperados al 25 % y 50 % del
+  fade, la duración aleatoria no cambia, sin efecto con Fade RND = 0 y round-trip en estado v6),
+  **Quitar todo**
   (vacía la lista, no corta la voz en curso, el motor sigue usable y el estado vacío se guarda/carga)
-  y compatibilidad con estados v1–v4 (proyectos guardados con versiones anteriores).
+  y compatibilidad con estados v1–v5 (proyectos guardados con versiones anteriores).
 - **Banco de calidad** (`ShotSamplerQuality.exe`): tabla de artefactos antes/después incluida en
   *Calidad del modo Stretch*.
 - **pluginval v1.0.4, strictness 5** sobre el VST3 final: **SUCCESS** (incluye validador oficial
   VST3, apertura en frío/caliente, editor, procesado, estado, automatización y buses).
 - **Prueba visual e interacción** de la app Standalone con 9 samples WAV reales (capturas de pantalla):
   carga, orden, colores, selección por clic, audition, onda con recorte, knobs por sample, zonas
-  «RND» y «FADE RND» sobre la onda, barra superior con los 7 knobs, flujo completo de *Quitar todo* (diálogo de confirmación → lista vacía),
+  «RND» y «FADE RND» sobre la onda, barra superior con los 8 knobs, flujo completo de *Quitar todo* (diálogo de confirmación → lista vacía),
   borrado individual con la **×** de cada fila (fila no seleccionada → se mantiene la selección;
   fila seleccionada → la selección pasa al vecino con su onda y knobs), carga de `.wv` reales del
   pack de FL Studio, arrastre real de una fila para reordenar (con línea de inserción, estado «Orden
@@ -344,7 +357,12 @@ LICENSE                  GNU AGPL v3.0
   automático visible en la onda de los 4 samples (el tono continuo queda entero), el apagado/encendido
   de Trim (vuelve al sample completo y recalcula el recorte) y el **clic central** en los knobs
   (Fade pasó de 30 a 141 ms arrastrando y volvió a 30 ms con el botón del scroll; Ganancia volvió a
-  0 dB).
+  0 dB). En la versión 1.1.0 se comprobó además en la app real: **Trim extra** (arrastrar a 22 ms
+  redujo «Recorte» de 0,35 s a 0,31 s y el clic central lo devolvió a 0 ms / 0,35 s; con Trim OFF el
+  knob queda atenuado y no acepta arrastre; al reactivar Trim vuelve el recorte), **Curva RND**
+  (atenuada con Fade RND a 0; al subir Fade RND a 105 ms se habilita, admite 25 % y el clic central
+  la devuelve a 0 %; al bajar Fade RND a 0 se atenúa de nuevo) y **Permitir repetir** (atenuado y sin
+  respuesta con Random apagado; se habilita al encender Random y vuelve a atenuarse al apagarlo).
 
 ## 6. Comprobación manual en FL Studio
 

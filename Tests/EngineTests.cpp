@@ -895,6 +895,7 @@ static void testSaveLoad()
     a.globals.masterDb.store (-3.5f);
     a.globals.startRandomMs.store (42.0f);
     a.globals.fadeRandomMs.store (35.0f);
+    a.globals.fadeRandomCurve.store (65.0f);
 
     auto& p = a.slotAt (0).params;
     p.gainDb.store (-4.5f);
@@ -908,6 +909,7 @@ static void testSaveLoad()
     p.reverse.store (true);
     p.gate.store (true);
     p.trim.store (false);
+    a.slotAt (1).params.trimExtraMs.store (12.5f);
 
     const juce::MemoryBlock state = a.saveState();
     CHECK (state.getSize() > 1000);
@@ -937,6 +939,7 @@ static void testSaveLoad()
     CHECK_NEAR (b.globals.masterDb.load(), -3.5, 1e-4);
     CHECK_NEAR (b.globals.startRandomMs.load(), 42.0, 1e-4);
     CHECK_NEAR (b.globals.fadeRandomMs.load(), 35.0, 1e-4);
+    CHECK_NEAR (b.globals.fadeRandomCurve.load(), 65.0, 1e-4);   // state v6
 
     const auto& q = b.slotAt (0).params;
     CHECK_NEAR (q.gainDb.load(), -4.5, 1e-5);
@@ -950,11 +953,13 @@ static void testSaveLoad()
     CHECK (q.reverse.load() == true);
     CHECK (q.gate.load() == true);
     CHECK (q.trim.load() == false);                          // Trim flag round-trips (state v5)
+    CHECK_NEAR (q.trimExtraMs.load(), 0.0, 1e-6);
 
-    // untouched slot keeps defaults (Trim ON by default)
+    // untouched slot keeps defaults (Trim ON by default); its Trim extra value round-trips (state v6)
     CHECK_NEAR (b.slotAt (1).params.gainDb.load(), 0.0, 1e-6);
     CHECK (b.slotAt (1).params.mode.load() == 0);
     CHECK (b.slotAt (1).params.trim.load() == true);
+    CHECK_NEAR (b.slotAt (1).params.trimExtraMs.load(), 12.5, 1e-4);
 
     // decoded audio identical
     const auto& srcA = a.slotAt (0).owner->audio;
@@ -1195,15 +1200,16 @@ static juce::MemoryBlock makeOldState (int version, float startRandomMs)
     if (version >= 2) os.writeFloat (startRandomMs);
     if (version >= 3) os.writeFloat (0.0f);
     if (version >= 4) os.writeBool (false);
+    if (version >= 6) os.writeFloat (0.0f);   // fadeRandomCurve (v6)
     os.writeInt (0);            // no slots
     return block;
 }
 
 static void testStateV1Compatibility()
 {
-    gCurrentTest = "state v1-v4 compatibility";
+    gCurrentTest = "state v1-v5 compatibility";
 
-    for (int version = 1; version <= 4; ++version)
+    for (int version = 1; version <= 5; ++version)
     {
         const juce::MemoryBlock block = makeOldState (version, 123.0f);
 
@@ -1225,13 +1231,16 @@ static void testStateV1Compatibility()
         CHECK_NEAR (e.globals.masterDb.load(), -2.0, 1e-4);
         CHECK_NEAR (e.globals.startRandomMs.load(), version >= 2 ? 123.0 : 0.0, 1e-4);
         CHECK_NEAR (e.globals.fadeRandomMs.load(), 0.0, 1e-6);   // absent before v3 -> 0
+        CHECK_NEAR (e.globals.fadeRandomCurve.load(), 0.0, 1e-6); // absent before v6 -> 0 (raised cosine)
         CHECK (! e.isManualOrder());                             // manual order flag only exists since v4
     }
 
-    // A v4 project with one slot (no Trim flag stored): loads with Trim ON and keeps its saved region.
+    // A v4/v5 project with one slot: loads with Trim ON (default or stored) and keeps its saved region.
+    // v5 adds the per-slot Trim flag; v6 fields (Trim extra, Fade RND curve) default to 0.
+    for (int version : { 4, 5 })
     {
         const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory)
-                             .getChildFile ("ShotSamplerStateV4_" + juce::String::toHexString (juce::Time::currentTimeMillis()));
+                             .getChildFile ("ShotSamplerStateV" + juce::String (version) + "_" + juce::String::toHexString (juce::Time::currentTimeMillis()));
         dir.createDirectory();
         const auto f = dir.getChildFile ("old.wav");
         CHECK (writeWav (f, 48000.0, 2, 0.5, [] (int, double t) { return (t >= 0.2 && t < 0.4) ? 0.5f : 0.0f; }));
@@ -1243,7 +1252,7 @@ static void testStateV1Compatibility()
         {
             juce::MemoryOutputStream os (block, false);
             os.writeInt (0x5348534D);   // magic 'SHSM'
-            os.writeInt (4);
+            os.writeInt (version);
             os.writeBool (false);       // random
             os.writeBool (false);       // allow repeat
             os.writeBool (true);        // fade enabled
@@ -1270,7 +1279,9 @@ static void testStateV1Compatibility()
             os.writeInt (0);            // mode
             os.writeBool (false);       // reverse
             os.writeBool (false);       // gate
-            // v4 has no trim flag here
+            if (version >= 5)
+                os.writeBool (true);    // trim flag (v5)
+            // v4 has no trim flag; neither version has the v6 fields
             os.writeInt ((int) bytes.getSize());
             os.write (bytes.getData(), bytes.getSize());
         }
@@ -1285,6 +1296,8 @@ static void testStateV1Compatibility()
         {
             const auto& p = e.slotAt (0).params;
             CHECK (p.trim.load() == true);              // default ON for older projects
+            CHECK_NEAR (p.trimExtraMs.load(), 0.0, 1e-6);
+            CHECK_NEAR (e.globals.fadeRandomCurve.load(), 0.0, 1e-6);
             CHECK_NEAR (p.start.load(), 0.15, 1e-5);    // saved region untouched (no re-trim on load)
             CHECK_NEAR (p.end.load(), 0.85, 1e-5);
             CHECK (e.slotAt (0).owner != nullptr);
@@ -1620,6 +1633,72 @@ static void testFadeRandomizer()
         CHECK (end <= 1.006 && end >= 1.0 - 0.0805 - 0.006);
         CHECK_NEAR (rig.at (1.001), 0.0, 0.001);
     }
+
+    // 8) "Curva RND" (fadeRandomCurve 0..100 %): shapes the Fade RND fade-out without changing
+    //    its random length. 0 % keeps the plain raised cosine; higher values make the fade more
+    //    pronounced (the voice gain becomes cos-curve ^ (1 + 3 * curve/100): 1x .. 4x).
+    {
+        // 1 ms constant sample, Fade RND max 500 ms: almost always the fade covers the whole
+        // 1 ms region, so the shape can be measured at 25 % and 50 % of the fade. (A random fade
+        // shorter than 1 ms has probability 0.2 % per trigger; retry a few times if that happens.)
+        Rig rig;
+        rig.engine.globals.fadeEnabled.store (false);
+        rig.engine.globals.fadeRandomMs.store (500.0f);
+        rig.engine.globals.fadeRandomCurve.store (100.0f);
+        rig.engine.addAsset (dc (1.0f, 0.001));
+
+        // readPos is incremented before the fade factor is evaluated, so output sample 11 is at
+        // 12/48 = 25 % of the fade and sample 23 is at 24/48 = 50 %.
+        const double i25 = 11.0 / 48000.0, i50 = 23.0 / 48000.0;
+        const double exp25 = std::pow (0.5 * (1.0 + std::cos (juce::MathConstants<double>::pi * 0.25)), 4.0);
+        const double exp50 = 0.0625;   // 0.5^4
+        bool gotFullFade = false;
+
+        for (int k = 0; k < 8 && ! gotFullFade; ++k)
+        {
+            const double t0 = 0.01 * (double) k;
+            rig.noteOn (t0);
+            rig.render (t0 + 0.004);
+            const double at25 = rig.at (t0 + i25) / kL;
+            const double at50 = rig.at (t0 + i50) / kL;
+            if (std::abs (at25 - exp25) < 0.04 && std::abs (at50 - exp50) < 0.03)
+                gotFullFade = true;
+        }
+
+        CHECK (gotFullFade);   // curve 100 % reaches ~0.531 at 25 % and ~0.0625 at 50 % of the fade
+
+        // 50 % curve -> exponent 2.5 at the 25 % point (0.673), still between 0 % and 100 %
+        Rig rig50;
+        rig50.engine.globals.fadeEnabled.store (false);
+        rig50.engine.globals.fadeRandomMs.store (500.0f);
+        rig50.engine.globals.fadeRandomCurve.store (50.0f);
+        rig50.engine.addAsset (dc (1.0f, 0.001));
+
+        const double exp25b = std::pow (0.5 * (1.0 + std::cos (juce::MathConstants<double>::pi * 0.25)), 2.5);
+        bool gotMid = false;
+        for (int k = 0; k < 8 && ! gotMid; ++k)
+        {
+            const double t0 = 0.01 * (double) k;
+            rig50.noteOn (t0);
+            rig50.render (t0 + 0.004);
+            if (std::abs (rig50.at (t0 + i25) / kL - exp25b) < 0.04)
+                gotMid = true;
+        }
+        CHECK (gotMid);
+
+        // The curve knob has no effect while Fade RND is 0: full level until the End marker.
+        Rig rigOff;
+        rigOff.engine.globals.fadeEnabled.store (false);
+        rigOff.engine.globals.fadeRandomMs.store (0.0f);
+        rigOff.engine.globals.fadeRandomCurve.store (100.0f);
+        rigOff.engine.addAsset (dc (1.0f, 0.08));
+        rigOff.noteOn (0.0);
+        rigOff.render (0.10);
+        CHECK_NEAR (rigOff.at (0.01) / kL, 1.0, 0.005);
+        CHECK_NEAR (rigOff.at (0.04) / kL, 1.0, 0.005);
+        CHECK_NEAR (rigOff.at (0.075) / kL, 1.0, 0.005);
+        CHECK_NEAR (rigOff.at (0.085), 0.0, 0.001);
+    }
 }
 
 static void testAutoTrim()
@@ -1763,11 +1842,74 @@ static void testAutoTrim()
         e.setSlotTrim (0, false);
         p.gainDb.store (4.0f);
         p.start.store (0.1f);
+        e.setSlotTrimExtra (0, 15.0f);
+        CHECK_NEAR (p.trimExtraMs.load(), 15.0f, 1e-6);
         e.resetSlotParams (0);
         CHECK (p.trim.load() == true);
+        CHECK_NEAR (p.trimExtraMs.load(), 0.0, 1e-6);
         CHECK_NEAR (p.gainDb.load(), 0.0, 1e-6);
         CHECK_NEAR (p.start.load(), 0.30 - 0.002, 0.0005);
         CHECK_NEAR (p.end.load(),   0.60 + 0.002, 0.0005);
+    }
+
+    // ---------- "Trim extra": extra cut from both ends, only while Trim is ON ----------
+    {
+        Rig rig (48000.0, 64);
+        rig.engine.globals.fadeEnabled.store (false);
+        rig.engine.addAsset (padded (0.5f, 0.50, 0.25, 0.25));     // 1 s file: 0.50..0.75 tone
+        auto& p = rig.engine.slotAt (0).params;
+
+        CHECK_NEAR (p.trimExtraMs.load(), 0.0, 1e-6);
+        CHECK_NEAR (p.start.load(), 0.498, 0.0005);
+        CHECK_NEAR (p.end.load(),   0.752, 0.0005);
+
+        // 10 ms extra: 10 ms later at the start and 10 ms earlier at the end
+        rig.engine.setSlotTrimExtra (0, 10.0f);
+        CHECK_NEAR (p.trimExtraMs.load(), 10.0, 1e-5);
+        CHECK_NEAR (p.start.load(), 0.508, 0.0005);
+        CHECK_NEAR (p.end.load(),   0.742, 0.0005);
+
+        // playback starts 10 ms into the auto region (already inside the tone, no silent pre-roll)
+        // and lasts 10 ms less at each end: 0.508..0.742 of the file = 234 ms from the trigger
+        rig.noteOn (0.0);
+        rig.render (0.80);
+        CHECK_NEAR (rig.at (0.002) / kL, 0.5, 0.01);
+        CHECK_NEAR (rig.at (0.020) / kL, 0.5, 0.01);
+        CHECK_NEAR (lastAudibleTime (rig.L, rig.sr), 0.234, 0.006);
+
+        // knob clamps to 0..100 ms
+        rig.engine.setSlotTrimExtra (0, 250.0f);
+        CHECK_NEAR (p.trimExtraMs.load(), 100.0, 1e-5);
+        CHECK_NEAR (p.start.load(), 0.598, 0.0005);
+        CHECK_NEAR (p.end.load(),   0.652, 0.0005);
+        rig.engine.setSlotTrimExtra (0, -5.0f);
+        CHECK_NEAR (p.trimExtraMs.load(), 0.0, 1e-5);
+        CHECK_NEAR (p.start.load(), 0.498, 0.0005);
+
+        // Trim OFF ignores Trim extra (full sample); Trim ON applies it again
+        rig.engine.setSlotTrimExtra (0, 10.0f);
+        rig.engine.setSlotTrim (0, false);
+        CHECK_NEAR (p.start.load(), 0.0, 1e-6);
+        CHECK_NEAR (p.end.load(), 1.0, 1e-6);
+        rig.engine.setSlotTrim (0, true);
+        CHECK_NEAR (p.start.load(), 0.508, 0.0005);
+        CHECK_NEAR (p.end.load(),   0.742, 0.0005);
+
+        // The region never collapses: a 24 ms auto region with 100 ms extra keeps 2 samples around the centre.
+        Rig tiny (48000.0, 64);
+        tiny.engine.globals.fadeEnabled.store (false);
+        tiny.engine.addAsset (padded (0.5f, 0.30, 0.02, 0.30));   // 0.62 s file: 0.30..0.32 tone
+        tiny.engine.setSlotTrimExtra (0, 100.0f);
+        const auto& pt = tiny.engine.slotAt (0).params;
+        CHECK (pt.end.load() > pt.start.load());
+        CHECK (pt.end.load() - pt.start.load() > 0.0f);
+        CHECK (pt.end.load() - pt.start.load() <= 0.001f);       // ~2 samples of 29760
+        tiny.noteOn (0.0);
+        tiny.render (0.02);
+        bool finite = true;
+        for (float v : tiny.L)
+            if (! std::isfinite (v)) finite = false;
+        CHECK (finite);
     }
 
     // ---------- replace file follows the Trim switch; state round-trip keeps flag + region ----------
@@ -1811,10 +1953,12 @@ static void testAutoTrim()
         CHECK_NEAR (p.start.load(), aStart, 0.0005);
         CHECK_NEAR (p.end.load(),   aEnd, 0.0005);
 
-        // state round-trip: Trim OFF + full region is preserved as such; the other slot keeps Trim ON
+        // state round-trip (v6): Trim OFF + full region is preserved as such; the other slot keeps
+        // Trim ON with its Trim extra cut (10 ms = 0.02 of the 0.5 s file) and saved region.
         CHECK (e.addFile (fb, err) >= 0);
         const int idxB = e.findUiIndexForSlotId (1);
         CHECK (idxB >= 0);
+        const double bStartX = bStart + 0.010 / 0.5, bEndX = bEnd - 0.010 / 0.5;
         if (idxB >= 0)
         {
             // make sure "a.wav"/"b.wav" mapping: identify by file name
@@ -1826,6 +1970,9 @@ static void testAutoTrim()
                 e.setSlotTrim (ia, false);
                 CHECK (e.slotAt (ib).fileName == "b.wav");
                 CHECK (e.slotAt (ib).params.trim.load() == true);
+                e.setSlotTrimExtra (ib, 10.0f);
+                CHECK_NEAR (e.slotAt (ib).params.start.load(), bStartX, 0.0005);
+                CHECK_NEAR (e.slotAt (ib).params.end.load(),   bEndX, 0.0005);
             }
         }
 
@@ -1841,11 +1988,13 @@ static void testAutoTrim()
             CHECK (e2.slotAt (0).params.trim.load() == false);
             CHECK_NEAR (e2.slotAt (0).params.start.load(), 0.0, 1e-6);
             CHECK_NEAR (e2.slotAt (0).params.end.load(), 1.0, 1e-6);
+            CHECK_NEAR (e2.slotAt (0).params.trimExtraMs.load(), 0.0, 1e-6);
 
             CHECK (e2.slotAt (1).fileName == "b.wav");
             CHECK (e2.slotAt (1).params.trim.load() == true);
-            CHECK_NEAR (e2.slotAt (1).params.start.load(), bStart, 0.0005);
-            CHECK_NEAR (e2.slotAt (1).params.end.load(),   bEnd, 0.0005);
+            CHECK_NEAR (e2.slotAt (1).params.trimExtraMs.load(), 10.0, 1e-5);
+            CHECK_NEAR (e2.slotAt (1).params.start.load(), bStartX, 0.0005);
+            CHECK_NEAR (e2.slotAt (1).params.end.load(),   bEndX, 0.0005);
         }
 
         dir.deleteRecursively();

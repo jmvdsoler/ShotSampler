@@ -41,15 +41,40 @@ namespace shotsampler
         p.reverse.store (false);
         p.gate.store (false);
         p.trim.store (true);
+        p.trimExtraMs.store (0.0f);
     }
 
     void Engine::applyTrim (SampleSlot& s) noexcept
     {
         if (s.params.trim.load (std::memory_order_relaxed) && s.owner != nullptr)
         {
-            const TrimRegion r = computeAutoTrim (*s.owner);
-            s.params.start.store (r.start, std::memory_order_relaxed);
-            s.params.end.store (r.end, std::memory_order_relaxed);
+            const SampleAsset& a = *s.owner;
+            const TrimRegion r = computeAutoTrim (a);
+            const int n = a.audio.getNumSamples();
+
+            if (n > 1)
+            {
+                int s0 = juce::jlimit (0, n - 1, (int) std::llround ((double) r.start * (double) n));
+                int s1 = juce::jlimit (s0 + 1, n, (int) std::llround ((double) r.end * (double) n));
+
+                // "Trim extra": cut the requested milliseconds from both ends of the auto-trim
+                // region, never letting the region collapse (at least one sample is kept).
+                const float extraMs = juce::jlimit (0.0f, kTrimExtraMaxMs,
+                                                    s.params.trimExtraMs.load (std::memory_order_relaxed));
+                const double sr = a.sourceSampleRate > 0.0 ? a.sourceSampleRate : 44100.0;
+                const int extra = (int) std::llround ((double) extraMs * 0.001 * sr);
+                const int cut = juce::jmin (extra, juce::jmax (0, (s1 - s0 - 1) / 2));
+                s0 += cut;
+                s1 -= cut;
+
+                s.params.start.store ((float) ((double) s0 / (double) n), std::memory_order_relaxed);
+                s.params.end.store   ((float) ((double) s1 / (double) n), std::memory_order_relaxed);
+            }
+            else
+            {
+                s.params.start.store (r.start, std::memory_order_relaxed);
+                s.params.end.store (r.end, std::memory_order_relaxed);
+            }
         }
         else
         {
@@ -244,6 +269,7 @@ namespace shotsampler
             s.params.reverse.store (keepParams->reverse.load());
             s.params.gate.store    (keepParams->gate.load());
             s.params.trim.store    (keepParams->trim.load());
+            s.params.trimExtraMs.store (keepParams->trimExtraMs.load());
         }
         else
         {
@@ -365,6 +391,17 @@ namespace shotsampler
         stateRevision.fetch_add (1, std::memory_order_release);
     }
 
+    void Engine::setSlotTrimExtra (int uiIndex, float ms)
+    {
+        if (uiIndex < 0 || uiIndex >= uiCount)
+            return;
+
+        auto& s = slotAt (uiIndex);
+        s.params.trimExtraMs.store (juce::jlimit (0.0f, kTrimExtraMaxMs, ms), std::memory_order_relaxed);
+        applyTrim (s);       // only has an effect while Trim is ON (Trim OFF stays at the full sample)
+        stateRevision.fetch_add (1, std::memory_order_release);
+    }
+
     void Engine::auditionSlot (int uiIndex)
     {
         pushAudition (slotIdAt (uiIndex));
@@ -395,6 +432,7 @@ namespace shotsampler
             os.writeFloat (globals.startRandomMs.load());
             os.writeFloat (globals.fadeRandomMs.load());
             os.writeBool (manualOrder);
+            os.writeFloat (globals.fadeRandomCurve.load());
 
             os.writeInt (uiCount);
 
@@ -416,6 +454,7 @@ namespace shotsampler
                 os.writeBool  (s.params.reverse.load());
                 os.writeBool  (s.params.gate.load());
                 os.writeBool  (s.params.trim.load());
+                os.writeFloat (s.params.trimExtraMs.load());
 
                 const auto* bytes = static_cast<const char*> (s.owner->originalFile.getData());
                 const int size = (int) s.owner->originalFile.getSize();
@@ -452,6 +491,7 @@ namespace shotsampler
         const float startRndMs = version >= 2 ? in.readFloat() : 0.0f;
         const float fadeRndMs  = version >= 3 ? in.readFloat() : 0.0f;
         const bool savedManual = version >= 4 ? in.readBool() : false;
+        const float fadeRndCurve = version >= 6 ? in.readFloat() : 0.0f;
 
         // The global block must be complete (otherwise a truncated state with 0 slots would look valid).
         if (in.getNumBytesRemaining() < 4)
@@ -466,6 +506,7 @@ namespace shotsampler
             juce::String name, path;
             uint32_t colour = 0;
             float gainDb = 0, pan = 0, semis = 0, cents = 0, timePct = 100, start = 0, end = 1;
+            float trimExtraMs = 0.0f;
             int mode = 0;
             bool reverse = false, gate = false, trim = true;
             SampleAsset::Ptr asset;
@@ -495,6 +536,7 @@ namespace shotsampler
             it.reverse = in.readBool();
             it.gate    = in.readBool();
             it.trim    = version >= 5 ? in.readBool() : true;   // older projects default to Trim ON
+            it.trimExtraMs = version >= 6 ? in.readFloat() : 0.0f;
 
             const int fileSize = in.readInt();
             if (fileSize <= 0 || (int64_t) fileSize > (int64_t) in.getNumBytesRemaining())
@@ -534,6 +576,7 @@ namespace shotsampler
         globals.masterDb.store (juce::jlimit (-24.0f, 12.0f, masterDb));
         globals.startRandomMs.store (juce::jlimit (0.0f, 200.0f, startRndMs));
         globals.fadeRandomMs.store (juce::jlimit (0.0f, 500.0f, fadeRndMs));
+        globals.fadeRandomCurve.store (juce::jlimit (0.0f, kFadeRandomCurveMaxPct, fadeRndCurve));
 
         for (auto& it : loaded)
         {
@@ -558,6 +601,7 @@ namespace shotsampler
             s.params.reverse.store (it.reverse);
             s.params.gate.store    (it.gate);
             s.params.trim.store    (it.trim);
+            s.params.trimExtraMs.store (juce::jlimit (0.0f, kTrimExtraMaxMs, it.trimExtraMs));
 
             s.asset.store (it.asset.get(), std::memory_order_release);
             uiOrder[(size_t) uiCount++] = id;
@@ -812,12 +856,19 @@ namespace shotsampler
             jitterSeconds = (float) (((double) nextRandom() * (1.0 / 4294967296.0)) * (double) startRndMs * 0.001);
 
         // "Fade RND": a fresh random fade-out length in [0, fadeRandomMs] for the end of the sample.
+        // "Curva RND" shapes that fade (0 = raised cosine, 100 = most pronounced); it has no effect
+        // while Fade RND is 0 (the knob is disabled in the UI too).
         float fadeOutSeconds = 0.0f;
+        float fadeOutCurve = 0.0f;
         const float fadeRndMs = globals.fadeRandomMs.load (std::memory_order_relaxed);
         if (fadeRndMs > 0.0f)
+        {
             fadeOutSeconds = (float) (((double) nextRandom() * (1.0 / 4294967296.0)) * (double) fadeRndMs * 0.001);
+            fadeOutCurve = juce::jlimit (0.0f, 1.0f,
+                                         globals.fadeRandomCurve.load (std::memory_order_relaxed) / kFadeRandomCurveMaxPct);
+        }
 
-        target->start (asset, snap, note, velGain, hostSampleRate, jitterSeconds, fadeOutSeconds);
+        target->start (asset, snap, note, velGain, hostSampleRate, jitterSeconds, fadeOutSeconds, fadeOutCurve);
 
         lastTriggeredSlot.store (slotId, std::memory_order_relaxed);
         triggerCounter.fetch_add (1, std::memory_order_release);

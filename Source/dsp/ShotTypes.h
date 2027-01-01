@@ -13,6 +13,12 @@ namespace shotsampler
     // Micro-fade used when two triggers fall inside the double-hit window.
     inline constexpr float kAntiClickMs = 3.0f;
 
+    // Extra cut on top of the automatic trim ("Trim extra" knob), per sample.
+    inline constexpr float kTrimExtraMaxMs = 100.0f;
+
+    // "Curva RND": emphasis of the Fade RND shape (0 = raised cosine, 100 = most pronounced).
+    inline constexpr float kFadeRandomCurveMaxPct = 100.0f;
+
     // Note that plays a sample at its original pitch (same as FL Studio's default channel note).
     inline constexpr int kRootNote = 60;
 
@@ -35,6 +41,7 @@ namespace shotsampler
         std::atomic<bool>  reverse { false };
         std::atomic<bool>  gate    { false };
         std::atomic<bool>  trim    { true };    // auto-trim leading/trailing silence (default ON, applied on load)
+        std::atomic<float> trimExtraMs { 0.0f }; // 0 .. 100: extra ms cut from both ends on top of auto-trim (only while Trim is ON)
     };
 
     struct GlobalParams
@@ -49,6 +56,7 @@ namespace shotsampler
         std::atomic<float> masterDb     { 0.0f };    // -24 .. +12 dB
         std::atomic<float> startRandomMs { 0.0f };   // 0 .. 200: random start offset added to Start, in ms of the sample
         std::atomic<float> fadeRandomMs  { 0.0f };   // 0 .. 500: random fade-out length at the end of the sample, in ms
+        std::atomic<float> fadeRandomCurve { 0.0f }; // 0 .. 100 (%): Fade RND shape emphasis (0 = raised cosine, 100 = max pronounced)
     };
 
     /** Immutable audio asset. Once published to a slot it is never modified. */

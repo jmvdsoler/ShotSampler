@@ -46,6 +46,9 @@ private:
     void syncSampleControls();
     void updateFadeKnobStates();
     void updateTimeKnobState();
+    void updateRepeatSwitchState();
+    void updateFadeRndKnobState();
+    void updateTrimExtraKnobState();
     void refreshAll();
 
     // actions
@@ -82,10 +85,10 @@ private:
     SwitchButton randomSwitch { "Random", theme::accent, false };
     SwitchButton repeatSwitch { "Permitir repetir", theme::accent, false };
     SwitchButton fadeSwitch { "Fade entre samples", theme::accent, true };
-    KnobControl fadeKnob, doubleHitKnob, releaseKnob, velocityKnob, masterKnob, startRandomKnob, fadeRandomKnob;
+    KnobControl fadeKnob, doubleHitKnob, releaseKnob, velocityKnob, masterKnob, startRandomKnob, fadeRandomKnob, fadeRandomCurveKnob;
 
     // per-sample controls (reused for the selected sample)
-    KnobControl gainKnob, panKnob, pitchKnob, centsKnob, timeKnob;
+    KnobControl gainKnob, panKnob, pitchKnob, centsKnob, timeKnob, trimExtraKnob;
     SegmentedSwitch modeSwitch { "Resample", "Stretch", theme::accent };
     SwitchButton trimSwitch { "Trim", theme::accent, true };
     SwitchButton reverseSwitch { "Reverse", theme::accent, false };

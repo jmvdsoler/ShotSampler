@@ -49,7 +49,7 @@ namespace shotsampler
 
         void start (const SampleAsset* asset, const SlotParamsSnapshot& p, int midiNote,
                     float velocityGain, double hostSampleRate, float startJitterSeconds = 0.0f,
-                    float fadeOutSeconds = 0.0f) noexcept
+                    float fadeOutSeconds = 0.0f, float fadeOutCurve = 0.0f) noexcept
         {
             srcL = asset->audio.getReadPointer (0);
             srcR = asset->audio.getReadPointer (1);
@@ -117,7 +117,10 @@ namespace shotsampler
             // raised-cosine curve. The length is random per trigger and expressed in source-time ms
             // (same timeline as the Start/End handles and the waveform), so the fade always ends
             // exactly on the End marker; with Time stretch the fade lasts proportionally longer.
+            // "Curva RND" (fadeOutCurve 0..1) raises the curve to (1 + 3 * curve): 0 keeps the plain
+            // raised cosine and higher values make the fade drop earlier and sound more pronounced.
             fadeOutSamples = 0;
+            fadeOutExponent = 1.0f + 3.0f * juce::jlimit (0.0f, 1.0f, fadeOutCurve);
 
             if (fadeOutSeconds > 0.0f)
             {
@@ -195,7 +198,8 @@ namespace shotsampler
                     if (remaining < (double) fadeOutSamples)
                     {
                         const float t = 1.0f - (float) (remaining / (double) fadeOutSamples);
-                        fg *= 0.5f * (1.0f + std::cos (pi * t));
+                        const float c = 0.5f * (1.0f + std::cos (pi * t));
+                        fg *= fadeOutExponent > 1.0001f ? std::pow (c, fadeOutExponent) : c;
                     }
                 }
 
@@ -367,6 +371,7 @@ namespace shotsampler
         int fadeElapsed = 0;
 
         int fadeOutSamples = 0;        // "Fade RND" length in source samples (0 = off)
+        float fadeOutExponent = 1.0f;  // "Curva RND": 1 = raised cosine, up to 4 = more pronounced
         double fadeSrcScale = 1.0;     // readPos -> logical source samples
 
         int sincRadius = 8;

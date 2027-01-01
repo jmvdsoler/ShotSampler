@@ -54,6 +54,9 @@ namespace shotsampler
         void resetSlotParams (int uiIndex);
         /** Per-sample "Trim" switch: ON = auto-trim leading/trailing silence, OFF = full sample. */
         void setSlotTrim (int uiIndex, bool enabled);
+        /** Per-sample "Trim extra" knob (ms, 0..100): extra cut on both ends on top of the auto-trim
+            (recomputes the auto-trim region; ignored while Trim is OFF). */
+        void setSlotTrimExtra (int uiIndex, float ms);
         void collectGarbage();
         void auditionSlot (int uiIndex);
 
@@ -170,6 +173,6 @@ namespace shotsampler
 
         static constexpr double kAssetGraceMs = 3000.0;
         static constexpr int kStateMagic = 0x5348534D;   // 'SHSM'
-        static constexpr int kStateVersion = 5;          // v2: startRandomMs, v3: fadeRandomMs, v4: manualOrder, v5: trim flag
+        static constexpr int kStateVersion = 6;          // v2: startRandomMs, v3: fadeRandomMs, v4: manualOrder, v5: trim flag, v6: trimExtraMs + fadeRandomCurve
     };
 }

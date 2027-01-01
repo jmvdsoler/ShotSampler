@@ -241,19 +241,25 @@ void SwitchButton::paint (juce::Graphics& g)
     const float pillW = 34.0f;
     auto pill = juce::Rectangle<float> (b.getX(), b.getCentreY() - pillH * 0.5f, pillW, pillH);
 
-    g.setColour (on ? accent : (hover ? theme::track.brighter (0.15f) : theme::track));
+    // Disabled switches are clearly dimmed and ignore clicks (e.g. "Permitir repetir" without Random).
+    const bool active = enabledLook;
+    g.setColour (active ? (on ? accent : (hover ? theme::track.brighter (0.15f) : theme::track))
+                        : theme::track.darker (0.25f));
     g.fillRoundedRectangle (pill, pillH * 0.5f);
-    g.setColour (on ? accent.brighter (0.3f) : theme::stroke);
+    g.setColour (active ? (on ? accent.brighter (0.3f) : theme::stroke)
+                        : theme::strokeSoft);
     g.drawRoundedRectangle (pill.reduced (0.5f), pillH * 0.5f - 0.5f, 1.0f);
 
     const float d = 14.0f;
     const float kx = on ? pill.getRight() - d - 2.0f : pill.getX() + 2.0f;
     const auto knob = juce::Rectangle<float> (kx, pill.getCentreY() - d * 0.5f, d, d);
-    g.setColour (on ? juce::Colour (0xFF15171A) : juce::Colour (0xFFAEB6C2));
+    g.setColour (! active ? theme::textFaint
+                          : (on ? juce::Colour (0xFF15171A) : juce::Colour (0xFFAEB6C2)));
     g.fillEllipse (knob);
 
     g.setFont (theme::font (10.5f, true));
-    g.setColour (on ? theme::text : (hover ? theme::textDim.brighter (0.3f) : theme::textDim));
+    g.setColour (! active ? theme::textFaint
+                          : (on ? theme::text : (hover ? theme::textDim.brighter (0.3f) : theme::textDim)));
     g.drawText (label.toUpperCase(), b.withTrimmedLeft (pillW + 8.0f), juce::Justification::centredLeft, true);
 }
 

@@ -60,7 +60,16 @@ public:
     bool getState() const noexcept { return on; }
     void setAccent (juce::Colour c) { accent = c; repaint(); }
     void setLabelText (const juce::String& t) { label = t; repaint(); }
-    void setControlEnabled (bool shouldBeEnabled) { enabledLook = shouldBeEnabled; repaint(); }
+    void setControlEnabled (bool shouldBeEnabled)
+    {
+        if (enabledLook == shouldBeEnabled)
+            return;
+        enabledLook = shouldBeEnabled;
+        hover = false;
+        setMouseCursor (shouldBeEnabled ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+    bool isControlEnabled() const noexcept { return enabledLook; }
 
     std::function<void (bool)> onChange;
 
