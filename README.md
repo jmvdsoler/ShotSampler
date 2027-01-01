@@ -33,7 +33,7 @@ gratuitas como ShotSampler. ¡Gracias!
 
 ### Opción A — Instalador automático (recomendada)
 
-1. Descarga **[ShotSampler-v1.0.0-Windows-x64.zip](https://github.com/jmvdsoler/ShotSampler/releases/latest)** desde *Releases* (o descarga el repositorio y descomprímelo).
+1. Descarga **[ShotSampler-v1.0.0-Windows-x64.zip](https://github.com/jmvdsoler/ShotSampler/releases/download/v1.0.0/ShotSampler-v1.0.0-Windows-x64.zip)** (o descarga el repositorio y descomprímelo).
 2. **Cierra FL Studio por completo.**
 3. Descomprime el ZIP en una carpeta y ejecuta **`Instalar en FL Studio.cmd`**.
 4. Acepta el aviso de permisos de administrador (UAC): el instalador copia `ShotSampler.vst3` a
