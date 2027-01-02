@@ -40,6 +40,7 @@ ShotSamplerEditor::ShotSamplerEditor (ShotSamplerAudioProcessor& processor)
     addAndMakeVisible (randomSwitch);
     addAndMakeVisible (repeatSwitch);
     addAndMakeVisible (fadeSwitch);
+    addAndMakeVisible (startClickSwitch);
     addAndMakeVisible (fadeKnob);
     addAndMakeVisible (doubleHitKnob);
     addAndMakeVisible (releaseKnob);
@@ -57,6 +58,7 @@ ShotSamplerEditor::ShotSamplerEditor (ShotSamplerAudioProcessor& processor)
     addAndMakeVisible (trimKnob);
     addAndMakeVisible (modeSwitch);
     addAndMakeVisible (trimAllSwitch);
+    addAndMakeVisible (applyAllSwitch);
     addAndMakeVisible (reverseSwitch);
     addAndMakeVisible (gateSwitch);
 
@@ -91,7 +93,8 @@ void ShotSamplerEditor::configureGlobalControls()
     velocityKnob.configure ("Velocity", 0.0, 100.0, 70.0, 1.0, 0, "%", theme::accent);
     masterKnob.configure ("Master", -24.0, 12.0, 0.0, 0.1, 1, "dB", theme::accent);
     startRandomKnob.configure ("Inicio RND", 0.0, 200.0, 0.0, 1.0, 0, "ms", theme::accent);
-    fadeRandomKnob.configure ("Fade RND", 0.0, 500.0, 0.0, 1.0, 0, "ms", theme::accent);
+    // Fade RND maximum is dynamic: proportional to the selected sample duration (100 %, min 500 ms).
+    fadeRandomKnob.configure ("Fade RND", 0.0, shotsampler::kFadeRandomBaseMaxMs, 0.0, 1.0, 0, "ms", theme::accent);
     fadeRandomCurveKnob.configure ("Curva RND", 0.0, shotsampler::kFadeRandomCurveMaxPct, 0.0, 1.0, 0, "%", theme::accent);
 
     masterKnob.valueFormatter = [] (double v) { return formatDb (v); };
@@ -111,7 +114,10 @@ void ShotSamplerEditor::configureSampleControls()
     centsKnob.configure ("Cents", -100.0, 100.0, 0.0, 1.0, 0, "ct", theme::accent);
     centsKnob.valueFormatter = [] (double v) { return formatSignedInt (v, "ct"); };
 
-    timeKnob.configure ("Time", 50.0, 200.0, 100.0, 1.0, 0, "%", theme::accent);
+    // Bipolar Time (Stretch only): 0 = original duration, +200 = 300 % (3x longer), -200 = 0.1 %
+    // (extreme shortening). Positive/negative halves are mapped by timePctFromOffset().
+    timeKnob.configure ("Time", shotsampler::kTimeOffsetMin, shotsampler::kTimeOffsetMax, 0.0, 1.0, 0, "%", theme::accent);
+    timeKnob.valueFormatter = [] (double v) { return formatSignedInt (v, "%"); };
     // Single Trim knob, like FL Studio's Sampler TRIM: 0 % = no trim (full sample), 50 % = classic
     // automatic trim (-60 dB), 100 % = most aggressive (-24 dB). It cuts the sample itself.
     trimKnob.configure ("Trim", 0.0, shotsampler::kTrimMaxPct, shotsampler::kTrimDefaultPct, 1.0, 0, "%", theme::accent);
@@ -146,7 +152,18 @@ void ShotSamplerEditor::wireCallbacks()
     startRandomKnob.onValueChange = [this] (double v)
     {
         eng.globals.startRandomMs.store ((float) v, std::memory_order_relaxed);
+        updateStartClickSwitchState();   // "Permitir clic" only applies while Inicio RND > 0
         waveform.repaint();   // refresh the "RND" zone drawn over the waveform
+    };
+
+    // "Permitir clic" (under Inicio RND): OFF (default) = the engine adds a ~3 ms anti-click
+    // micro-fade-in at the random start; ON = the user allows the deliberate click.
+    startClickSwitch.onChange = [this] (bool on)
+    {
+        eng.globals.allowStartClick.store (on, std::memory_order_relaxed);
+        showStatus (on ? theme::u8 ("Inicio RND: clic permitido (arranque sin anti-click)")
+                       : theme::u8 ("Inicio RND: anti-click autom\u00E1tico (~3 ms)"), false);
+        proc.updateHostDisplay();
     };
 
     fadeRandomKnob.onValueChange = [this] (double v)
@@ -184,7 +201,8 @@ void ShotSamplerEditor::wireCallbacks()
 
     timeKnob.onValueChange = [this] (double v)
     {
-        withSelectedSlot ([v] (shotsampler::SampleSlot& s) { s.params.timePct.store ((float) v, std::memory_order_relaxed); });
+        const float pct = shotsampler::timePctFromOffset ((float) v);
+        withSelectedSlot ([pct] (shotsampler::SampleSlot& s) { s.params.timePct.store (pct, std::memory_order_relaxed); });
     };
 
     trimKnob.onValueChange = [this] (double v)
@@ -194,6 +212,7 @@ void ShotSamplerEditor::wireCallbacks()
         {
             eng.setSlotTrim (ui, (float) v);
             waveform.refresh();     // waveform recomputed over the trimmed sample; Start/End do not move
+            updateFadeRndKnobRange();   // Fade RND maximum follows the trimmed sample duration
             listPanel.refresh();
             const bool toAll = eng.globals.trimLinkAll.load (std::memory_order_relaxed);
             if ((int) std::lround (v) == 0)
@@ -208,8 +227,9 @@ void ShotSamplerEditor::wireCallbacks()
         }
     };
 
-    // "Aplicar a todos": while ON, the Trim knob writes the same % to every sample (and samples
-    // added later inherit it). Turning it ON immediately applies the selected sample's value to all.
+    // "Aplicar a todos" (under the Trim knob): while ON, the Trim knob writes the same % to every
+    // sample (and samples added later inherit it). Turning it ON immediately applies the selected
+    // sample's value to all.
     trimAllSwitch.onChange = [this] (bool on)
     {
         eng.globals.trimLinkAll.store (on, std::memory_order_relaxed);
@@ -238,22 +258,59 @@ void ShotSamplerEditor::wireCallbacks()
         proc.updateHostDisplay();
     };
 
+    // "Aplicar a todos" (right column, by Modo): while ON, Modo (Resample/Stretch), Reverse and Gate
+    // set on the selected sample apply to every sample (and new samples inherit them). Turning it ON
+    // immediately applies the selected sample's Modo, Reverse and Gate to all.
+    applyAllSwitch.onChange = [this] (bool on)
+    {
+        eng.globals.applyAllLink.store (on, std::memory_order_relaxed);
+        if (on)
+        {
+            const int ui = selectedUiIndex();
+            if (ui >= 0)
+            {
+                eng.applySlotParamsToAll (ui);
+                showStatus (theme::u8 ("Aplicar a todos activado: Modo, Reverse y Gate aplicados a los ")
+                                + juce::String (eng.getNumSlots()) + theme::u8 (" samples"), false);
+            }
+            else
+            {
+                showStatus (theme::u8 ("Aplicar a todos activado: Modo, Reverse y Gate se aplicar\u00E1n a todos los samples"), false);
+            }
+        }
+        else
+        {
+            showStatus (theme::u8 ("Aplicar a todos desactivado: Modo, Reverse y Gate solo afectan al sample seleccionado"), false);
+        }
+        waveform.repaint();   // the Fade RND zone depends on Reverse
+        listPanel.refresh();
+        syncSampleControls();
+        proc.updateHostDisplay();
+    };
+
     modeSwitch.onChange = [this] (int idx)
     {
-        withSelectedSlot ([idx] (shotsampler::SampleSlot& s) { s.params.mode.store (idx, std::memory_order_relaxed); });
+        const int ui = selectedUiIndex();
+        if (ui >= 0)
+            eng.setSlotMode (ui, idx);
         updateTimeKnobState();
         listPanel.refresh();
     };
 
     reverseSwitch.onChange = [this] (bool on)
     {
-        withSelectedSlot ([on] (shotsampler::SampleSlot& s) { s.params.reverse.store (on, std::memory_order_relaxed); });
+        const int ui = selectedUiIndex();
+        if (ui >= 0)
+            eng.setSlotReverse (ui, on);
+        waveform.repaint();   // the Fade RND zone moves to the other end in reverse
         listPanel.refresh();
     };
 
     gateSwitch.onChange = [this] (bool on)
     {
-        withSelectedSlot ([on] (shotsampler::SampleSlot& s) { s.params.gate.store (on, std::memory_order_relaxed); });
+        const int ui = selectedUiIndex();
+        if (ui >= 0)
+            eng.setSlotGate (ui, on);
         listPanel.refresh();
     };
 
@@ -309,10 +366,46 @@ void ShotSamplerEditor::updateRepeatSwitchState()
     repeatSwitch.setControlEnabled (eng.globals.randomMode.load());
 }
 
+void ShotSamplerEditor::updateStartClickSwitchState()
+{
+    // "Permitir clic" only makes sense while Inicio RND > 0: disabled (greyed, not clickable) otherwise.
+    startClickSwitch.setControlEnabled (eng.globals.startRandomMs.load() > 0.0f);
+}
+
 void ShotSamplerEditor::updateFadeRndKnobState()
 {
     // "Curva RND" shapes the Fade RND fade-out: disabled while Fade RND is 0.
     fadeRandomCurveKnob.setControlEnabled (eng.globals.fadeRandomMs.load() > 0.0f);
+}
+
+float ShotSamplerEditor::selectedFadeRndMaxMs() const
+{
+    // Fade RND maximum is proportional to the selected sample duration: max(500 ms, 100 % of the
+    // sample). With no sample selected the classic 500 ms range is shown.
+    if (selectedId >= 0 && eng.isSlotInUse (selectedId))
+    {
+        const auto& s = eng.slotById (selectedId);
+        if (s.owner != nullptr)
+            return shotsampler::fadeRandomMaxMs (s.owner->lengthSeconds());
+    }
+    return shotsampler::kFadeRandomBaseMaxMs;
+}
+
+void ShotSamplerEditor::updateFadeRndKnobRange()
+{
+    const float maxMs = selectedFadeRndMaxMs();
+    fadeRandomKnob.setMaxValue ((double) maxMs);
+
+    // The stored value is NOT clamped down when a shorter sample is selected: it is only displayed
+    // clamped to the current knob range, and the engine caps each trigger proportionally to the
+    // sample actually played. That way a big Fade RND set on a long sample survives selecting a
+    // short one (and saving/reloading the project).
+    const double shown = juce::jmin ((double) eng.globals.fadeRandomMs.load (std::memory_order_relaxed),
+                                     (double) maxMs);
+    fadeRandomKnob.setValue (shown, false);
+
+    updateFadeRndKnobState();
+    waveform.repaint();   // the Fade RND zone uses the same proportional cap
 }
 
 void ShotSamplerEditor::setSampleAccent (juce::Colour c)
@@ -333,7 +426,9 @@ void ShotSamplerEditor::syncGlobalControls()
     randomSwitch.setState (eng.globals.randomMode.load(), false);
     repeatSwitch.setState (eng.globals.allowRepeat.load(), false);
     fadeSwitch.setState (eng.globals.fadeEnabled.load(), false);
+    startClickSwitch.setState (eng.globals.allowStartClick.load(), false);
     trimAllSwitch.setState (eng.globals.trimLinkAll.load(), false);
+    applyAllSwitch.setState (eng.globals.applyAllLink.load(), false);
 
     fadeKnob.setValue (eng.globals.fadeMs.load(), false);
     doubleHitKnob.setValue (eng.globals.doubleHitMs.load(), false);
@@ -341,12 +436,12 @@ void ShotSamplerEditor::syncGlobalControls()
     velocityKnob.setValue (eng.globals.velocity.load(), false);
     masterKnob.setValue (eng.globals.masterDb.load(), false);
     startRandomKnob.setValue (eng.globals.startRandomMs.load(), false);
-    fadeRandomKnob.setValue (eng.globals.fadeRandomMs.load(), false);
     fadeRandomCurveKnob.setValue (eng.globals.fadeRandomCurve.load(), false);
 
     updateFadeKnobStates();
     updateRepeatSwitchState();
-    updateFadeRndKnobState();
+    updateStartClickSwitchState();
+    updateFadeRndKnobRange();     // dynamic max + clamped value + "Curva RND" state
 }
 
 void ShotSamplerEditor::syncSampleControls()
@@ -362,7 +457,7 @@ void ShotSamplerEditor::syncSampleControls()
         panKnob.setValue (s.params.pan.load(), false);
         pitchKnob.setValue (s.params.semis.load(), false);
         centsKnob.setValue (s.params.cents.load(), false);
-        timeKnob.setValue (s.params.timePct.load(), false);
+        timeKnob.setValue (shotsampler::timeOffsetFromPct (s.params.timePct.load()), false);
         trimKnob.setValue (s.params.trimPct.load(), false);
         modeSwitch.setIndex (s.params.mode.load(), false);
         reverseSwitch.setState (s.params.reverse.load(), false);
@@ -386,7 +481,7 @@ void ShotSamplerEditor::syncSampleControls()
         panKnob.setValue (0.0, false);
         pitchKnob.setValue (0.0, false);
         centsKnob.setValue (0.0, false);
-        timeKnob.setValue (100.0, false);
+        timeKnob.setValue (0.0, false);   // Time 0 = original duration
         trimKnob.setValue (shotsampler::kTrimDefaultPct, false);   // Trim 50 % by default
         modeSwitch.setIndex (0, false);
         reverseSwitch.setState (false, false);
@@ -402,6 +497,8 @@ void ShotSamplerEditor::syncSampleControls()
         reverseSwitch.setControlEnabled (false);
         gateSwitch.setControlEnabled (false);
     }
+
+    updateFadeRndKnobRange();     // selecting another sample changes the Fade RND maximum
 }
 
 int ShotSamplerEditor::selectedUiIndex() const
@@ -838,14 +935,19 @@ void ShotSamplerEditor::filesDropped (const juce::StringArray& files, int, int)
 
 namespace
 {
-    constexpr int kTopBarH = 118;
+    constexpr int kTopBarH = 142;   // extra row under Inicio RND for the "Permitir clic" switch
     constexpr int kPad = 12;
     constexpr int kStatusH = 22;
+    constexpr int kSamplePanelH = 150;   // knobs + Trim group card (no hint paragraph)
 
-    // Sample panel: 6 knobs on the left (Ganancia, Pan, Pitch, Cents, Time, Trim) and the
-    // mode + switches column on the right (fits the 636 px minimum width of the panel).
-    constexpr int kSampleRightX = 438;
-    constexpr int kSampleRightW = 190;
+    // Sample panel: 5 knobs (Ganancia, Pan, Pitch, Cents, Time), the Trim knob + "Aplicar a todos"
+    // switch inside one group card, and the mode + switches column on the right (636 px min width).
+    constexpr int kSampleRightX = 478;
+    constexpr int kSampleRightW = 150;
+
+    // Group cards: Inicio RND + "Permitir clic" (top bar) and Trim + "Aplicar a todos" (sample panel).
+    constexpr int kStartGroupX = 494, kStartGroupY = 5,  kStartGroupW = 136, kStartGroupH = 132;
+    constexpr int kTrimGroupX  = 317, kTrimGroupY  = 6,  kTrimGroupW  = 152, kTrimGroupH  = 130;
 }
 
 juce::Rectangle<int> ShotSamplerEditor::listArea() const
@@ -860,7 +962,8 @@ juce::Rectangle<int> ShotSamplerEditor::waveArea() const
     const auto list = listArea();
     const int x = list.getRight() + 10;
     const int contentH = getHeight() - kTopBarH - 8 - kStatusH;
-    const int waveH = juce::jlimit (240, 560, (int) std::lround ((double) contentH * 0.53));
+    // The sample panel is a compact fixed-height strip; the waveform takes all the remaining height.
+    const int waveH = juce::jmax (220, contentH - kSamplePanelH - 8);
     return { x, list.getY(), getWidth() - x - kPad, waveH };
 }
 
@@ -885,32 +988,36 @@ void ShotSamplerEditor::resized()
     randomSwitch.setBounds (20, 62, 140, 20);
     repeatSwitch.setBounds (20, 86, 150, 20);
 
-    fadeKnob.setBounds        (184, 9, 62, 100);
-    doubleHitKnob.setBounds   (246, 9, 62, 100);
-    releaseKnob.setBounds     (308, 9, 62, 100);
-    velocityKnob.setBounds    (370, 9, 62, 100);
-    masterKnob.setBounds      (432, 9, 62, 100);
-    startRandomKnob.setBounds (494, 9, 62, 100);
-    fadeRandomKnob.setBounds  (556, 9, 62, 100);
-    fadeRandomCurveKnob.setBounds (618, 9, 62, 100);
+    fadeKnob.setBounds        (180, 9, 62, 100);
+    doubleHitKnob.setBounds   (242, 9, 62, 100);
+    releaseKnob.setBounds     (304, 9, 62, 100);
+    velocityKnob.setBounds    (366, 9, 62, 100);
+    masterKnob.setBounds      (428, 9, 62, 100);
+    startRandomKnob.setBounds (531, 9, 62, 100);
+    startClickSwitch.setBounds (kStartGroupX + 3, 112, kStartGroupW - 6, 20);   // inside Inicio RND card
+    fadeRandomKnob.setBounds  (635, 9, 62, 100);
+    fadeRandomCurveKnob.setBounds (697, 9, 62, 100);
 
-    fadeSwitch.setBounds (696, 28, 190, 20);
+    fadeSwitch.setBounds (778, 61, 190, 20);
 
     // ---- per-sample controls ----
     const auto sp = samplePanelArea();
 
-    gainKnob.setBounds      (sp.getX() + 10,  sp.getY() + 8, 68, 96);
-    panKnob.setBounds       (sp.getX() + 80,  sp.getY() + 8, 68, 96);
-    pitchKnob.setBounds     (sp.getX() + 150, sp.getY() + 8, 68, 96);
-    centsKnob.setBounds     (sp.getX() + 220, sp.getY() + 8, 68, 96);
-    timeKnob.setBounds      (sp.getX() + 290, sp.getY() + 8, 68, 96);
-    trimKnob.setBounds      (sp.getX() + 360, sp.getY() + 8, 68, 96);
+    gainKnob.setBounds      (sp.getX() + 8,   sp.getY() + 10, 60, 96);
+    panKnob.setBounds       (sp.getX() + 68,  sp.getY() + 10, 60, 96);
+    pitchKnob.setBounds     (sp.getX() + 128, sp.getY() + 10, 60, 96);
+    centsKnob.setBounds     (sp.getX() + 188, sp.getY() + 10, 60, 96);
+    timeKnob.setBounds      (sp.getX() + 248, sp.getY() + 10, 60, 96);
+
+    // Trim knob + "Aplicar a todos" switch live inside the same group card.
+    trimKnob.setBounds      (sp.getX() + kTrimGroupX + 46, sp.getY() + 10, 60, 96);
+    trimAllSwitch.setBounds (sp.getX() + kTrimGroupX + 3, sp.getY() + 110, kTrimGroupW - 6, 20);
 
     const int rx = sp.getX() + kSampleRightX;
-    modeSwitch.setBounds     (rx, sp.getY() + 15, kSampleRightW, 26);
-    trimAllSwitch.setBounds  (rx, sp.getY() + 45, kSampleRightW, 20);
-    reverseSwitch.setBounds  (rx, sp.getY() + 67, kSampleRightW, 20);
-    gateSwitch.setBounds     (rx, sp.getY() + 89, kSampleRightW, 20);
+    modeSwitch.setBounds     (rx, sp.getY() + 17, kSampleRightW, 26);
+    applyAllSwitch.setBounds (rx, sp.getY() + 47, kSampleRightW, 20);
+    reverseSwitch.setBounds  (rx, sp.getY() + 69, kSampleRightW, 20);
+    gateSwitch.setBounds     (rx, sp.getY() + 91, kSampleRightW, 20);
 }
 
 // ================================================================================================
@@ -934,8 +1041,18 @@ void ShotSamplerEditor::paint (juce::Graphics& g)
 
         // separators
         g.setColour (theme::strokeSoft);
-        g.fillRect (178, 18, 1, 82);
-        g.fillRect (688, 18, 1, 82);
+        g.fillRect (178, 24, 1, 94);
+        g.fillRect (770, 24, 1, 94);
+
+        // group card: Inicio RND + "Permitir clic" (one visual unit)
+        {
+            const juce::Rectangle<float> card ((float) kStartGroupX, (float) kStartGroupY,
+                                               (float) kStartGroupW, (float) kStartGroupH);
+            g.setColour (juce::Colour (0xFF20252D));
+            g.fillRoundedRectangle (card, 9.0f);
+            g.setColour (theme::accent.withAlpha (0.38f));
+            g.drawRoundedRectangle (card.reduced (0.5f), 8.5f, 1.0f);
+        }
 
         // title
         g.setFont (theme::font (19.0f, true));
@@ -948,12 +1065,6 @@ void ShotSamplerEditor::paint (juce::Graphics& g)
         g.setFont (theme::font (9.0f, true));
         g.setColour (theme::textFaint);
         g.drawText (theme::u8 ("SAMPLER INSTRUMENT  \u00B7  VST3"), juce::Rectangle<float> (21.0f, 38.0f, 160.0f, 14.0f), juce::Justification::centredLeft, false);
-
-        // hint about fade behaviour
-        g.setFont (theme::font (9.4f));
-        g.setColour (theme::textFaint);
-        g.drawFittedText ("Al disparar otro sample, el anterior se apaga con este fade; dentro de la ventana de doble golpe solo lleva un micro-fade anti-click (~3 ms).",
-                          juce::Rectangle<int> (696, 55, juce::jmax (200, getWidth() - 696 - 12), 46), juce::Justification::topLeft, 4);
     }
 
     // ---------------- sample controls panel ----------------
@@ -964,21 +1075,24 @@ void ShotSamplerEditor::paint (juce::Graphics& g)
         g.setColour (theme::strokeSoft);
         g.drawRoundedRectangle (sp.toFloat().reduced (0.5f), 9.5f, 1.0f);
 
+        // group card: Trim + "Aplicar a todos" (one visual unit, tinted with the sample colour)
+        {
+            juce::Colour cardAccent = theme::accent;
+            if (selectedId >= 0 && eng.isSlotInUse (selectedId))
+                cardAccent = juce::Colour (eng.slotById (selectedId).colourArgb);
+
+            const juce::Rectangle<float> card (sp.getX() + (float) kTrimGroupX, sp.getY() + (float) kTrimGroupY,
+                                               (float) kTrimGroupW, (float) kTrimGroupH);
+            g.setColour (theme::panelHi.withAlpha (0.85f));
+            g.fillRoundedRectangle (card, 9.0f);
+            g.setColour (cardAccent.withAlpha (0.40f));
+            g.drawRoundedRectangle (card.reduced (0.5f), 8.5f, 1.0f);
+        }
+
         // "MODO" caption above the segmented switch
         g.setFont (theme::font (9.5f, true));
         g.setColour (theme::textDim);
-        g.drawText ("MODO", sp.getX() + kSampleRightX, sp.getY() + 2, 120, 12, juce::Justification::centredLeft, false);
-
-        // hints
-        g.setColour (theme::textFaint);
-        g.setFont (theme::font (10.0f));
-        const juce::String hints =
-            theme::u8 ("C5 = pitch original: el pitch sigue la nota MIDI. En Resample cambia el pitch y la duraci\u00F3n; en Stretch cambia el pitch manteniendo la duraci\u00F3n (Time 50\u2013200 %, solo en Stretch).\n"
-                       "Trim (0\u2013100 %, por defecto 50 %): recorta f\u00EDsicamente el sample quitando el silencio del inicio y del final, como el TRIM de FL Studio: 0 % = sample completo; 50 % = umbral \u221260 dB (recorte autom\u00E1tico); 100 % = m\u00E1s agresivo (\u221224 dB). La onda se recalcula sobre el sample recortado y los tiradores de inicio/fin quedan en sus extremos; arr\u00E1stralos para recortar a mano. Activa \u00AB Aplicar a todos \u00BB (junto al knob) para que el mismo Trim % se aplique a todos los samples a la vez (los nuevos tambi\u00E9n lo heredan).\n"
-                       "Inicio RND: cada disparo empieza entre 0 y X ms m\u00E1s adelante que el tirador de inicio, al azar. Fade RND: los \u00FAltimos 0\u2013X ms antes del final hacen un fade-out de duraci\u00F3n aleatoria en cada disparo (zonas rayadas en la onda). Curva RND (0 % = coseno suave; m\u00E1s % = fade m\u00E1s pronunciado) define su forma y solo se activa con Fade RND mayor que 0.\n"
-                       "Clic en un sample: seleccionar y escuchar. Arrastra una fila para reordenar la lista (orden manual). Clic derecho: reemplazar archivo, reiniciar par\u00E1metros, eliminar o volver a ordenar por nombre.");
-        g.drawFittedText (hints, juce::Rectangle<int> (sp.getX() + 16, sp.getY() + 114, sp.getWidth() - 32, sp.getHeight() - 120),
-                          juce::Justification::topLeft, 8);
+        g.drawText ("MODO", sp.getX() + kSampleRightX, sp.getY() + 3, 120, 12, juce::Justification::centredLeft, false);
     }
 
     // ---------------- status line ----------------

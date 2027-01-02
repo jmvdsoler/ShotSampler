@@ -57,6 +57,15 @@ namespace shotsampler
             not touched: they stay relative to the trimmed sample. While globals.trimLinkAll
             ("Aplicar a todos") is ON the same value is applied to every sample at once. */
         void setSlotTrim (int uiIndex, float pct);
+        /** Per-sample "Modo" (0 = Resample, 1 = Stretch), "Reverse" and "Gate". While
+            globals.applyAllLink ("Aplicar a todos", right column) is ON, the value is also applied
+            to every sample at once. */
+        void setSlotMode (int uiIndex, int mode);
+        void setSlotReverse (int uiIndex, bool reverse);
+        void setSlotGate (int uiIndex, bool gate);
+        /** Copies Mode, Reverse and Gate from the given slot to every sample (when the link is
+            switched ON). */
+        void applySlotParamsToAll (int uiIndex);
         void collectGarbage();
         void auditionSlot (int uiIndex);
 
@@ -173,6 +182,6 @@ namespace shotsampler
 
         static constexpr double kAssetGraceMs = 3000.0;
         static constexpr int kStateMagic = 0x5348534D;   // 'SHSM'
-        static constexpr int kStateVersion = 9;          // v2: startRandomMs, v3: fadeRandomMs, v4: manualOrder, v5: trim flag, v6: trimExtraMs + fadeRandomCurve, v8: trimPct (single physical Trim knob; older trim fields/markers migrated), v9: trimLinkAll
+        static constexpr int kStateVersion = 10;         // v2: startRandomMs, v3: fadeRandomMs, v4: manualOrder, v5: trim flag, v6: trimExtraMs + fadeRandomCurve, v8: trimPct (single physical Trim knob; older trim fields/markers migrated), v9: trimLinkAll, v10: allowStartClick + applyAllLink
     };
 }

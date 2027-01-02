@@ -49,7 +49,8 @@ namespace shotsampler
 
         void start (const SampleAsset* asset, const SlotParamsSnapshot& p, int midiNote,
                     float velocityGain, double hostSampleRate, float startJitterSeconds = 0.0f,
-                    float fadeOutSeconds = 0.0f, float fadeOutCurve = 0.0f) noexcept
+                    float fadeOutSeconds = 0.0f, float fadeOutCurve = 0.0f,
+                    bool allowStartClick = false) noexcept
         {
             // The sample is the physically trimmed window of the asset: Start/End are relative to it
             // and the read pointers begin at its first sample (the full buffer never moves). The
@@ -69,6 +70,8 @@ namespace shotsampler
             fading = false;
             fadeTotal = 0;
             fadeElapsed = 0;
+            fadeInTotal = 0;
+            fadeInElapsed = 0;
             active = true;
 
             double s = juce::jlimit (0.0, 1.0, (double) p.start);
@@ -92,6 +95,13 @@ namespace shotsampler
             regionLen = re - rs;
             reverse = p.reverse;
 
+            // "Inicio RND" anti-click: jumping to a random point can start on a non-zero sample value
+            // (a click). Unless the user enables "Permitir clic", a tiny raised-cosine fade-in
+            // (~3 ms) removes the discontinuity without an audible fade. Off when Inicio RND is 0.
+            if (startJitterSeconds > 0.0f && ! allowStartClick)
+                fadeInTotal = juce::jlimit (1, regionLen,
+                                            (int) std::llround ((double) kAntiClickMs * 0.001 * hostSampleRate));
+
             const double srRatio = asset->sourceSampleRate / hostSampleRate;
             const double totalSemis = (double) p.semis + (double) p.cents * 0.01 + (double) (midiNote - kRootNote);
             pitchRatio = std::pow (2.0, totalSemis / 12.0);
@@ -112,12 +122,17 @@ namespace shotsampler
 
             if (mode == (int) PwMode::Stretch)
             {
-                const double T = juce::jlimit (0.5, 2.0, (double) p.timePct * 0.01);
+                const double T = juce::jlimit ((double) kTimeMinPct * 0.01, (double) kTimeMaxPct * 0.01,
+                                               (double) p.timePct * 0.01);
                 // Stretch the source by T * pitchRatio, then read it at pitchRatio:
-                // net duration = T, net pitch = pitchRatio.
-                const double S = T * pitchRatio;
+                // net duration = T, net pitch = pitchRatio. The same clamped S is used by the
+                // stretcher and by fadeSrcScale so the voice always ends exactly at T.
+                const double S = juce::jlimit ((double) PvStretcher::kMinStretch,
+                                               (double) PvStretcher::kMaxStretch,
+                                               T * pitchRatio);
                 pv.reset (srcL, srcR, regionStart, regionLen, reverse, S);
                 fadeSrcScale = 1.0 / S;
+                stretchEndPos = (double) regionLen * S;   // exact output length = region * T * srRatio
             }
 
             // "Fade RND": the last fadeOutSamples of the (trimmed) region are faded out with a
@@ -179,6 +194,15 @@ namespace shotsampler
                 }
 
                 float fg = 1.0f;
+
+                // "Inicio RND" anti-click fade-in (only when the random start is active and the user
+                // did not allow the deliberate click).
+                if (fadeInElapsed < fadeInTotal)
+                {
+                    fg *= 0.5f * (1.0f - std::cos (pi * (float) fadeInElapsed / (float) fadeInTotal));
+                    ++fadeInElapsed;
+                }
+
                 if (fading)
                 {
                     if (fadeElapsed >= fadeTotal)
@@ -291,6 +315,12 @@ namespace shotsampler
         {
             if (mode == (int) PwMode::Stretch)
             {
+                // End exactly after the requested Time duration: the vocoder's last hop can extend
+                // past regionLen * S (very noticeable at extreme negative Time values), so clamp
+                // the stretched stream to the right length here.
+                if (readPos >= stretchEndPos)
+                    return false;
+
                 if (! pv.prepare (readPos, sincRadius))
                     return false;
 
@@ -377,9 +407,13 @@ namespace shotsampler
         int fadeTotal = 0;
         int fadeElapsed = 0;
 
+        int fadeInTotal = 0;           // "Inicio RND" anti-click micro-fade-in (host samples, 0 = off)
+        int fadeInElapsed = 0;
+
         int fadeOutSamples = 0;        // "Fade RND" length in source samples (0 = off)
         float fadeOutExponent = 1.0f;  // "Curva RND": 1 = raised cosine, up to 4 = more pronounced
         double fadeSrcScale = 1.0;     // readPos -> logical source samples
+        double stretchEndPos = 0.0;    // Stretch: readPos at the end of the requested Time duration
 
         int sincRadius = 8;
         int sincTaps = 16;

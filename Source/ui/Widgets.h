@@ -17,7 +17,11 @@ public:
                     double stepValue, int decimalsToShow, const juce::String& suffixText, juce::Colour accentColour);
 
     void setValue (double newValue, bool sendNotification);
+    /** Changes the maximum without notifying (used for ranges that follow the selected sample,
+        e.g. Fade RND proportional to its duration). The current value is clamped to the new range. */
+    void setMaxValue (double newMaxValue);
     double getValue() const noexcept { return value; }
+    double getMaxValue() const noexcept { return maxV; }
     void setAccent (juce::Colour c) { accent = c; repaint(); }
     void setControlEnabled (bool shouldBeEnabled);
     bool isControlEnabled() const noexcept { return enabledLook; }

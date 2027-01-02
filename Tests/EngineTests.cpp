@@ -639,6 +639,34 @@ static void testStretch()
     run ("note C6 tracking, time 100%", 72, 0.0f, 0.0f, 100.0f, 200.0, 1.0);
     run ("pitch -5, time 150%", 60, -5.0f, 0.0f, 150.0f, 100.0 * 0.749154, 1.5);
     run ("pitch +12, time 50% (S=1)", 60, 12.0f, 0.0f, 50.0f, 200.0, 0.5);
+    run ("pitch 0, time 300% (UI +200)", 60, 0.0f, 0.0f, 300.0f, 100.0, 3.0);
+
+    // Extreme negative Time (UI -200 % -> 0.1 %): the 1 s sample must last ~1 ms, not the extra
+    // vocoder hop tail. The stream is clamped to the exact Time duration.
+    {
+        Rig rig;
+        rig.engine.addAsset (sineAsset ("Sine", 440.0, 1.0));
+        auto& p = rig.engine.slotAt (0).params;
+        p.mode.store (1);
+        p.timePct.store (kTimeMinPct);
+        rig.noteOn (0.0);
+        rig.render (0.2);
+
+        const double end = lastAudibleTime (rig.L, rig.sr);
+        std::printf ("    pitch 0, time 0.1%% (UI -200)       end %.5f s (exp 0.001)\n", end);
+        CHECK (end > 0.0005 && end <= 0.0015);
+        CHECK_NEAR (rig.at (0.01), 0.0, 1e-5);
+
+        bool finite = true;
+        float peak = 0.0f;
+        for (float v : rig.L)
+        {
+            if (! std::isfinite (v)) finite = false;
+            peak = juce::jmax (peak, std::abs (v));
+        }
+        CHECK (finite);
+        CHECK (peak > 0.05f);
+    }
 }
 
 /** Energy of a signal NOT explained by a single sinusoid at a known frequency (dB relative to total). */
@@ -894,9 +922,11 @@ static void testSaveLoad()
     a.globals.velocity.store (33.0f);
     a.globals.masterDb.store (-3.5f);
     a.globals.startRandomMs.store (42.0f);
-    a.globals.fadeRandomMs.store (35.0f);
+    a.globals.fadeRandomMs.store (2500.0f);          // beyond the classic 500 ms cap (proportional range)
     a.globals.fadeRandomCurve.store (65.0f);
     a.globals.trimLinkAll.store (true);              // state v9
+    a.globals.allowStartClick.store (true);          // state v10
+    a.globals.applyAllLink.store (true);             // state v10
 
     auto& p = a.slotAt (0).params;
     p.gainDb.store (-4.5f);
@@ -911,6 +941,7 @@ static void testSaveLoad()
     p.gate.store (true);
     p.trimPct.store (25.0f);
     a.slotAt (1).params.trimPct.store (12.5f);
+    a.slotAt (1).params.timePct.store (300.0f);      // extreme Time round-trips (UI +200 %)
 
     const juce::MemoryBlock state = a.saveState();
     CHECK (state.getSize() > 1000);
@@ -940,9 +971,11 @@ static void testSaveLoad()
     CHECK_NEAR (b.globals.velocity.load(), 33.0, 1e-4);
     CHECK_NEAR (b.globals.masterDb.load(), -3.5, 1e-4);
     CHECK_NEAR (b.globals.startRandomMs.load(), 42.0, 1e-4);
-    CHECK_NEAR (b.globals.fadeRandomMs.load(), 35.0, 1e-4);
+    CHECK_NEAR (b.globals.fadeRandomMs.load(), 2500.0, 1e-3);
     CHECK_NEAR (b.globals.fadeRandomCurve.load(), 65.0, 1e-4);   // state v6
-    CHECK (b.globals.trimLinkAll.load() == true);                // state v9 ("Aplicar a todos")
+    CHECK (b.globals.trimLinkAll.load() == true);                // state v9 ("Aplicar a todos" Trim)
+    CHECK (b.globals.allowStartClick.load() == true);            // state v10 ("Permitir clic")
+    CHECK (b.globals.applyAllLink.load() == true);               // state v10 ("Aplicar a todos" Modo/Reverse/Gate)
 
     const auto& q = b.slotAt (0).params;
     CHECK_NEAR (q.gainDb.load(), -4.5, 1e-5);
@@ -956,6 +989,7 @@ static void testSaveLoad()
     CHECK (q.reverse.load() == true);
     CHECK (q.gate.load() == true);
     CHECK_NEAR (q.trimPct.load(), 25.0, 1e-5);               // Trim knob round-trips (state v8)
+    CHECK_NEAR (b.slotAt (1).params.timePct.load(), 300.0, 1e-5);   // extreme Time round-trips
 
     // untouched slot keeps defaults; its Trim knob value round-trips too
     CHECK_NEAR (b.slotAt (1).params.gainDb.load(), 0.0, 1e-6);
@@ -1061,6 +1095,7 @@ static void testStartRandomizer()
     // start marker at 0.25 (0.5 s into the 2 s ramp), random offset up to 100 ms on every trigger
     Rig rig (48000.0, 64);
     rig.engine.globals.fadeEnabled.store (false);
+    rig.engine.globals.allowStartClick.store (true);   // measure the raw jitter (anti-click micro-fade off)
     rig.engine.addAsset (makeAsset ("Ramp", 48000.0, 2.0, ramp));
     rig.engine.slotAt (0).params.start.store (0.25f);
     rig.engine.globals.startRandomMs.store (100.0f);
@@ -1091,6 +1126,7 @@ static void testStartRandomizer()
     // knob at 0 -> no offset at all: starts exactly on the Start marker
     Rig rig0 (48000.0, 64);
     rig0.engine.globals.fadeEnabled.store (false);
+    rig0.engine.globals.allowStartClick.store (true);
     rig0.engine.addAsset (makeAsset ("Ramp", 48000.0, 2.0, ramp));
     rig0.engine.slotAt (0).params.start.store (0.25f);
     rig0.engine.globals.startRandomMs.store (0.0f);
@@ -1101,6 +1137,7 @@ static void testStartRandomizer()
     // reversed sample: the jitter still moves the region start (logical start) forward
     Rig rigRev (48000.0, 64);
     rigRev.engine.globals.fadeEnabled.store (false);
+    rigRev.engine.globals.allowStartClick.store (true);
     rigRev.engine.addAsset (makeAsset ("Ramp", 48000.0, 2.0, ramp));
     rigRev.engine.slotAt (0).params.reverse.store (true);
     rigRev.engine.slotAt (0).params.start.store (0.1f);   // 0.2 s
@@ -1120,6 +1157,7 @@ static void testStartRandomizer()
     // jitter as large as the trimmed region: clamps to the last sample of the region (no crash, never past End)
     Rig rigClamp (48000.0, 64);
     rigClamp.engine.globals.fadeEnabled.store (false);
+    rigClamp.engine.globals.allowStartClick.store (true);
     rigClamp.engine.addAsset (makeAsset ("Ramp", 48000.0, 2.0, ramp));
     rigClamp.engine.slotAt (0).params.start.store (0.9f);   // 1.8 s
     rigClamp.engine.slotAt (0).params.end.store (1.0f);     // 2.0 s -> 0.2 s region
@@ -1135,6 +1173,211 @@ static void testStartRandomizer()
             clampOk = false;
     }
     CHECK (clampOk);
+}
+
+static void testStartAntiClick()
+{
+    gCurrentTest = "Inicio RND anti-click (Permitir clic)";
+
+    // Default OFF: a ~3 ms raised-cosine fade-in removes the click when starting at a random point.
+    {
+        Rig rig;
+        rig.engine.globals.fadeEnabled.store (false);
+        rig.engine.addAsset (dcAsset ("DC", 1.0f, 0.5f));
+        rig.engine.globals.startRandomMs.store (50.0f);
+        // allowStartClick defaults to false
+        rig.noteOn (0.0);
+        rig.render (0.01);
+
+        const int n3ms = (int) std::lround (0.003 * rig.sr);   // 144 samples
+        CHECK_NEAR (rig.at (0.0), 0.0, 1e-5);
+        CHECK_NEAR (rig.at ((double) (n3ms / 2) / rig.sr), kL * 0.5, 0.002);   // 1.5 ms -> 50 % of a raised cosine
+        CHECK_NEAR (rig.at ((double) (n3ms - 1) / rig.sr), kL, 0.002);
+        CHECK_NEAR (rig.at ((double) n3ms / rig.sr), kL, 1e-4);
+        CHECK_NEAR (rig.at (0.005), kL, 1e-4);
+    }
+
+    // ON: the user deliberately allows the click: sample 0 is already at full level.
+    {
+        Rig rig;
+        rig.engine.globals.fadeEnabled.store (false);
+        rig.engine.globals.allowStartClick.store (true);
+        rig.engine.addAsset (dcAsset ("DC", 1.0f, 0.5f));
+        rig.engine.globals.startRandomMs.store (50.0f);
+        rig.noteOn (0.0);
+        rig.render (0.01);
+
+        CHECK_NEAR (rig.at (0.0), kL, 0.002);
+        CHECK_NEAR (rig.at ((double) 24 / rig.sr), kL, 0.002);
+    }
+
+    // Inicio RND = 0: no anti-click fade-in either way (the sample starts on the Start marker).
+    {
+        Rig rig;
+        rig.engine.globals.fadeEnabled.store (false);
+        rig.engine.addAsset (dcAsset ("DC", 1.0f, 0.5f));
+        rig.noteOn (0.0);
+        rig.render (0.01);
+
+        CHECK_NEAR (rig.at (0.0), kL, 1e-4);
+    }
+}
+
+static void testFadeRandomMax()
+{
+    gCurrentTest = "Fade RND proportional maximum";
+
+    CHECK_NEAR (fadeRandomMaxMs (-1.0), 500.0, 1e-3);
+    CHECK_NEAR (fadeRandomMaxMs (0.0), 500.0, 1e-3);
+    CHECK_NEAR (fadeRandomMaxMs (0.25), 500.0, 1e-3);
+    CHECK_NEAR (fadeRandomMaxMs (0.5), 500.0, 1e-3);
+    CHECK_NEAR (fadeRandomMaxMs (0.8), 800.0, 1e-2);
+    CHECK_NEAR (fadeRandomMaxMs (3.0), 3000.0, 1e-2);
+    CHECK_NEAR (fadeRandomMaxMs (13.8), 13800.0, 1e-1);
+    CHECK_NEAR (fadeRandomMaxMs (1000.0), kFadeRandomMaxMsLimit, 1e-2);
+
+    // Engine cap: a 0.8 s sample with a huge stored Fade RND (10000 ms) fades at most 800 ms, so
+    // early in the sample almost all triggers are at full level (uncapped 0..10000 ms would be
+    // fading in most of them). Each trigger is spaced 150 ms apart.
+    Rig rig;
+    rig.engine.globals.fadeEnabled.store (false);
+    rig.engine.addAsset (dcAsset ("DC", 1.0f, 0.8));
+    rig.engine.globals.fadeRandomMs.store (10000.0f);
+
+    int fullAt50ms = 0;
+    for (int k = 0; k < 24; ++k)
+    {
+        const double t0 = 0.15 * (double) k;
+        rig.noteOn (t0);
+        rig.render (t0 + 0.06);
+        if (rig.at (t0 + 0.05) > 0.99f * (float) kL)
+            ++fullAt50ms;
+    }
+    CHECK (fullAt50ms >= 18);   // expected ~22-23 with the 800 ms cap
+}
+
+static void testApplyAllParams()
+{
+    gCurrentTest = "Aplicar a todos (Modo / Reverse / Gate)";
+
+    auto ePtr = std::make_unique<Engine>();
+    Engine& e = *ePtr;
+    e.prepare (48000.0);
+    e.addAsset (dcAsset ("A", 0.25f, 0.1));
+    e.addAsset (dcAsset ("B", 0.25f, 0.1));
+    e.addAsset (dcAsset ("C", 0.25f, 0.1));
+    CHECK (e.getNumSlots() == 3);
+    if (e.getNumSlots() != 3)
+        return;
+
+    CHECK (e.globals.applyAllLink.load() == false);
+
+    // Unlinked: Mode, Reverse and Gate only change the selected sample.
+    e.setSlotMode (0, 1);
+    e.setSlotReverse (0, true);
+    e.setSlotGate (0, true);
+    CHECK (e.slotAt (0).params.mode.load() == 1);
+    CHECK (e.slotAt (0).params.reverse.load() == true);
+    CHECK (e.slotAt (0).params.gate.load() == true);
+    CHECK (e.slotAt (1).params.mode.load() == 0);
+    CHECK (e.slotAt (1).params.reverse.load() == false);
+    CHECK (e.slotAt (1).params.gate.load() == false);
+    CHECK (e.slotAt (2).params.mode.load() == 0);
+
+    // Turning the link ON applies the selected sample's three values to every sample.
+    e.globals.applyAllLink.store (true);
+    e.applySlotParamsToAll (0);
+    for (int i = 0; i < 3; ++i)
+    {
+        CHECK (e.slotAt (i).params.mode.load() == 1);
+        CHECK (e.slotAt (i).params.reverse.load() == true);
+        CHECK (e.slotAt (i).params.gate.load() == true);
+    }
+
+    // Linked: changing any of the three on one sample changes every sample.
+    e.setSlotMode (1, 0);
+    e.setSlotReverse (1, false);
+    e.setSlotGate (1, false);
+    for (int i = 0; i < 3; ++i)
+    {
+        CHECK (e.slotAt (i).params.mode.load() == 0);
+        CHECK (e.slotAt (i).params.reverse.load() == false);
+        CHECK (e.slotAt (i).params.gate.load() == false);
+    }
+
+    e.setSlotMode (2, 1);
+    e.setSlotReverse (2, true);
+    e.setSlotGate (2, true);
+    for (int i = 0; i < 3; ++i)
+    {
+        CHECK (e.slotAt (i).params.mode.load() == 1);
+        CHECK (e.slotAt (i).params.reverse.load() == true);
+        CHECK (e.slotAt (i).params.gate.load() == true);
+    }
+
+    // A sample added while the link is ON inherits Mode, Reverse and Gate from the shared values.
+    CHECK (e.addAsset (dcAsset ("D", 0.25f, 0.1)) >= 0);
+    CHECK (e.getNumSlots() == 4);
+    if (e.getNumSlots() == 4)
+    {
+        CHECK (e.slotAt (3).fileName == "D");
+        CHECK (e.slotAt (3).params.mode.load() == 1);
+        CHECK (e.slotAt (3).params.reverse.load() == true);
+        CHECK (e.slotAt (3).params.gate.load() == true);
+    }
+
+    // Reset with the link ON resets Mode, Reverse and Gate on every sample.
+    e.resetSlotParams (1);
+    for (int i = 0; i < e.getNumSlots(); ++i)
+    {
+        CHECK (e.slotAt (i).params.mode.load() == 0);
+        CHECK (e.slotAt (i).params.reverse.load() == false);
+        CHECK (e.slotAt (i).params.gate.load() == false);
+    }
+
+    // Link OFF decouples the samples again.
+    e.setSlotMode (2, 1);
+    e.setSlotGate (2, true);
+    for (int i = 0; i < e.getNumSlots(); ++i)
+    {
+        CHECK (e.slotAt (i).params.mode.load() == 1);
+        CHECK (e.slotAt (i).params.gate.load() == true);
+    }
+
+    e.globals.applyAllLink.store (false);
+    e.setSlotReverse (0, true);
+    CHECK (e.slotAt (0).params.reverse.load() == true);
+    CHECK (e.slotAt (1).params.reverse.load() == false);
+
+    e.setSlotMode (1, 0);
+    CHECK (e.slotAt (0).params.mode.load() == 1);
+    CHECK (e.slotAt (1).params.mode.load() == 0);
+    CHECK (e.slotAt (2).params.mode.load() == 1);
+
+    e.setSlotGate (2, false);
+    CHECK (e.slotAt (0).params.gate.load() == true);
+    CHECK (e.slotAt (1).params.gate.load() == true);
+    CHECK (e.slotAt (2).params.gate.load() == false);
+}
+
+static void testTimeMapping()
+{
+    gCurrentTest = "Time bipolar mapping (-200..+200 %)";
+
+    CHECK_NEAR (timePctFromOffset (0.0f), 100.0f, 1e-4);
+    CHECK_NEAR (timePctFromOffset (50.0f), 150.0f, 1e-4);
+    CHECK_NEAR (timePctFromOffset (200.0f), 300.0f, 1e-3);
+    CHECK_NEAR (timePctFromOffset (-50.0f), 50.0f, 1e-4);
+    CHECK_NEAR (timePctFromOffset (-99.0f), 1.0f, 1e-4);
+    CHECK_NEAR (timePctFromOffset (-149.5f), std::pow (0.1f, 0.5f), 1e-4);   // geometric half = 0.316 %
+    CHECK_NEAR (timePctFromOffset (-200.0f), 0.1f, 1e-3);
+    CHECK_NEAR (timePctFromOffset (999.0f), 300.0f, 1e-3);
+    CHECK_NEAR (timePctFromOffset (-999.0f), 0.1f, 1e-3);
+
+    for (float off : { -200.0f, -150.0f, -120.0f, -99.0f, -50.0f, 0.0f, 37.0f, 200.0f })
+        CHECK_NEAR (timeOffsetFromPct (timePctFromOffset (off)), off, 0.05f);
+    for (float pct : { 0.1f, 0.5f, 1.0f, 50.0f, 100.0f, 150.0f, 300.0f })
+        CHECK_NEAR (timePctFromOffset (timeOffsetFromPct (pct)), pct, 1e-2f * pct + 1e-3f);
 }
 
 static void testRemoveAll()
@@ -1202,6 +1445,7 @@ static juce::MemoryBlock makeOldState (int version, float startRandomMs)
     if (version >= 3) os.writeFloat (0.0f);
     if (version >= 4) os.writeBool (false);
     if (version >= 6) os.writeFloat (0.0f);   // fadeRandomCurve (v6+; v7 has the same global layout)
+    if (version >= 9) os.writeBool (true);    // trimLinkAll (v9; absent in v8 and older)
     os.writeInt (0);            // no slots
     return block;
 }
@@ -1236,6 +1480,22 @@ static void testStateV1Compatibility()
         CHECK_NEAR (e.globals.fadeRandomMs.load(), 0.0, 1e-6);   // absent before v3 -> 0
         CHECK_NEAR (e.globals.fadeRandomCurve.load(), 0.0, 1e-6); // absent before v6 -> 0 (raised cosine)
         CHECK (! e.isManualOrder());                             // manual order flag only exists since v4
+    }
+
+    // State v9 (ShotSampler 1.2.1): the new v10 flags ("Permitir clic" and the right-column
+    // "Aplicar a todos") are absent and must load OFF, keeping trimLinkAll as saved.
+    {
+        const juce::MemoryBlock block = makeOldState (9, 123.0f);
+        auto ePtr = std::make_unique<Engine>();
+        Engine& e = *ePtr;
+        e.prepare (48000.0);
+        e.globals.trimLinkAll.store (false);
+        e.globals.allowStartClick.store (true);
+        e.globals.applyAllLink.store (true);
+        CHECK (e.loadState (block.getData(), block.getSize()));
+        CHECK (e.globals.trimLinkAll.load() == true);
+        CHECK (e.globals.allowStartClick.load() == false);
+        CHECK (e.globals.applyAllLink.load() == false);
     }
 
     // A v4..v7 project with one slot. Old versions applied Trim to the Start/End markers over the
@@ -1725,6 +1985,7 @@ static void testFadeRandomizer()
     //    ends (with its fade) on the End marker.
     {
         Rig rig;
+        rig.engine.globals.allowStartClick.store (true);   // raw start at full level (no anti-click)
         rig.engine.addAsset (dc (1.0f, 1.0));
         rig.engine.globals.startRandomMs.store (80.0f);
         rig.engine.globals.fadeRandomMs.store (120.0f);
@@ -2529,7 +2790,11 @@ int main()
     testResetParams();
     testVoicePoolStress();
     testStartRandomizer();
+    testStartAntiClick();
     testFadeRandomizer();
+    testFadeRandomMax();
+    testTimeMapping();
+    testApplyAllParams();
     testAutoTrim();
     testTrimApplyToAll();
     testWavPackLoading();

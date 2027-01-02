@@ -342,8 +342,10 @@ void WaveformView::paint (juce::Graphics& g)
 
     // "Fade RND" zone: the last fadeRandomMs of playback, i.e. the stretch before the End marker.
     // (In reverse playback the sound ends near the Start marker, so the zone is drawn there.)
+    // The maximum is proportional to the sample duration, exactly as the engine caps it on trigger.
     {
-        const float fadeMs = engine.globals.fadeRandomMs.load (std::memory_order_relaxed);
+        const float fadeMs = juce::jmin (engine.globals.fadeRandomMs.load (std::memory_order_relaxed),
+                                         shotsampler::fadeRandomMaxMs (asset->lengthSeconds()));
 
         if (fadeMs > 0.0f)
         {

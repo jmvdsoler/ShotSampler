@@ -35,6 +35,11 @@ namespace shotsampler
         static constexpr int kRing     = 4 * kFftSize;        // 16384, power of two
         static constexpr int kRingMask = kRing - 1;
 
+        // Valid stretch-factor range (net analysis hop = kHop / S). The wide bounds cover Time
+        // 0.1-300 % combined with low/high notes and extreme pitch settings.
+        static constexpr double kMinStretch = 0.00001;
+        static constexpr double kMaxStretch = 1024.0;
+
         /** Call once from the message thread so the shared tables are built before audio starts. */
         static void prepareStatics() { (void) tables(); }
 
@@ -46,7 +51,7 @@ namespace shotsampler
             regionStart_ = regionStart;
             regionLen    = juce::jmax (1, regionLength);
             rev          = reversed;
-            S            = juce::jlimit (0.05, 20.0, stretchFactor);
+            S            = juce::jlimit (kMinStretch, kMaxStretch, stretchFactor);
             Ha           = (double) kHop / S;
 
             nextFrame  = 0;

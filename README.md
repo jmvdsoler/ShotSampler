@@ -33,7 +33,7 @@ gratuitas como ShotSampler. ¡Gracias!
 
 ### Opción A — Instalador automático (recomendada)
 
-1. Descarga **[ShotSampler-v1.2.1-Windows-x64.zip](https://github.com/jmvdsoler/ShotSampler/releases/download/v1.2.1/ShotSampler-v1.2.1-Windows-x64.zip)** (o descarga el repositorio y descomprímelo).
+1. Descarga **[ShotSampler-v1.2.2-Windows-x64.zip](https://github.com/jmvdsoler/ShotSampler/releases/download/v1.2.2/ShotSampler-v1.2.2-Windows-x64.zip)** (o descarga el repositorio y descomprímelo).
 2. **Cierra FL Studio por completo.**
 3. Descomprime el ZIP en una carpeta y ejecuta **`Instalar en FL Studio.cmd`**.
 4. Acepta el aviso de permisos de administrador (UAC): el instalador copia `ShotSampler.vst3` a
@@ -83,19 +83,26 @@ Cierra FL Studio y copia la carpeta `ShotSampler.vst3` (de `dist/` o del ZIP) a
   anti-click de ~3 ms; con Fade OFF el corte es seco. Hay 32 voces en un pool sin locks.
 - **Resample vs Stretch:** *Resample* es varispeed con interpolación sinc polifásica y anti-alias (cambia
   pitch y duración). *Stretch* usa un vocoder de fase con bloqueo de fase por picos + sinc (cambia pitch
-  manteniendo la duración, o duración manteniendo pitch, con *Time* 50–200 %).
+  manteniendo la duración, o duración manteniendo pitch, con *Time* bipolar **−200…0…+200 %**, donde
+  `0` = duración original).
 - **Gate, Trim, Reverse y más:** gate por nota con release global; un único knob **Trim** (0–100 %,
   estilo FL Studio) que **corta físicamente el sample** (no mueve los tiradores): quita el silencio
   del inicio y del final y la onda se recalcula sobre el sample recortado, con *Start / End* siempre
-  en sus extremos; interruptor **Aplicar a todos** junto al knob para poner el mismo Trim % en todos
-  los samples a la vez; reverse, trim manual con tiradores *Start / End*, ganancia, pan,
-  randomizadores de inicio (*Inicio RND*) y de final (*Fade RND* con **Curva RND** para hacer el
+  en sus extremos; interruptor **Aplicar a todos** dentro de la tarjeta del **Trim** (debajo del knob)
+  para poner el mismo Trim % en todos los samples a la vez; otro **Aplicar a todos** en la columna
+  derecha (junto a **Modo**) que enlaza **Modo (Resample/Stretch), Reverse y Gate**; reverse, trim
+  manual con tiradores *Start / End*, ganancia, pan, randomizadores de inicio (**Inicio RND** con
+  anti-click automático de ~3 ms e interruptor **Permitir clic**) y de final (**Fade RND**, con máximo
+  proporcional al 100 % de la duración del sample y mínimo de 500 ms, más **Curva RND** para hacer el
   fade-out más pronunciado), velocity y master.
 - **Motor en tiempo real:** el hilo de audio no asigna memoria, no bloquea y no hace E/S; el audio
   decodificado es inmutable, la ventana de recorte del sample se publica con un único atómico de
   64 bits, las voces retiradas se liberan tras 3 s de gracia y el orden se publica con un *seqlock*.
-- **Verificación:** 805 comprobaciones offline, pluginval strictness 5 (SUCCESS) y un banco de métricas
+- **Verificación:** 931 comprobaciones offline, pluginval strictness 5 (SUCCESS) y un banco de métricas
   de artefactos para Stretch/Resample (ver sección 5).
+- **Código abierto:** licencia **AGPL-3.0**, avisos de terceros en
+  [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) y guía de contribución en
+  [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## 3. Uso rápido
 
@@ -106,7 +113,8 @@ Cierra FL Studio y copia la carpeta `ShotSampler.vst3` (de `dist/` o del ZIP) a
    final se **corta del propio sample**, la onda se recalcula sobre el sample recortado y los
    tiradores *Start / End* quedan en sus extremos (no se mueven). Si aún queda silencio o ruido de
    fondo, sube **Trim** (hasta 100 %); con `0 %` el sample se reproduce completo. Para poner el mismo
-   Trim % en todos los samples a la vez, activa **Aplicar a todos** (junto al knob): se aplica al
+   Trim % en todos los samples a la vez, activa **Aplicar a todos** (en la tarjeta del Trim, debajo del
+   knob; el otro **Aplicar a todos** de la columna derecha enlaza Modo, Reverse y Gate): se aplica al
    momento el valor del sample seleccionado a toda la lista y, mientras esté activo, girar **Trim**
    cambia todos a la vez (los samples nuevos heredan ese valor). También puedes afinar a mano con
    los tiradores *Start / End*. **Quitar todo** (junto a
@@ -144,8 +152,9 @@ Cierra FL Studio y copia la carpeta `ShotSampler.vst3` (de `dist/` o del ZIP) a
 | **Release** (0–500 ms, def. 10) | Fade de release al soltar una nota con *Gate*. |
 | **Velocity** (0–100 %, def. 70) | Cuánto afecta la velocity MIDI al volumen (100 % → lineal; 0 % → se ignora). |
 | **Master** (±dB) | Volumen general de salida. |
-| **Inicio RND** (0–200 ms, def. 0) | Randomizador de inicio para todos los samples: en cada disparo el sample empieza entre 0 y X ms **más adelante** que el tirador de *Start*, con un valor aleatorio nuevo cada vez (uniforme). No mueve el tirador ni cambia la onda; el offset se aplica solo en ese disparo y nunca pasa del tirador de *End* (si el rango es mayor que la región recortada, se limita a su último sample). En la onda, la zona rayada «RND X ms» muestra el rango posible. `0` = desactivado. |
-| **Fade RND** (0–500 ms, def. 0) | Randomizador de final para todos los samples: en cada disparo, los últimos 0–X ms antes del tirador de *End* hacen un **fade-out de duración aleatoria** (uniforme entre 0 y X ms) con curva de coseno realzado (o la forma que marque **Curva RND**), que siempre termina justo en el *End*. El ataque y el resto del sample suenan a nivel completo; el fade se mide en tiempo del sample (como los tiradores), así que con *Time* al 120 % el fade dura 1,2× en tiempo real, y en modo Reverse se aplica al final de la reproducción. En la onda, la zona rayada «FADE RND X ms» (a la izquierda de *End*; junto a *Start* si el sample está en Reverse) muestra el rango. `0` = desactivado. |
+| **Inicio RND** (0–200 ms, def. 0) | Randomizador de inicio para todos los samples: en cada disparo el sample empieza entre 0 y X ms **más adelante** que el tirador de *Start*, con un valor aleatorio nuevo cada vez (uniforme). No mueve el tirador ni cambia la onda; el offset se aplica solo en ese disparo y nunca pasa del tirador de *End* (si el rango es mayor que la región recortada, se limita a su último sample). En la onda, la zona rayada «RND X ms» muestra el rango posible. Con **Permitir clic** desactivado (por defecto), cada arranque aleatorio lleva un micro-fade-in de coseno realzado de **~3 ms** que evita el chasquido sin notarse como fade. `0` = desactivado (sin offset ni anti-click). |
+| **Permitir clic** (interruptor, dentro de la tarjeta de Inicio RND) | **Solo disponible con Inicio RND > 0** (con Inicio RND en 0 aparece atenuado y no responde a clics). OFF (defecto) = anti-click automático de ~3 ms al arrancar en el punto aleatorio. ON = el sample arranca a nivel pleno en el punto aleatorio, permitiendo el clic a propósito. Se guarda en el proyecto (estado v10). |
+| **Fade RND** (0–máx. proporcional, def. 0) | Randomizador de final para todos los samples: en cada disparo, los últimos 0–X ms antes del tirador de *End* hacen un **fade-out de duración aleatoria** (uniforme entre 0 y X ms) con curva de coseno realzado (o la forma que marque **Curva RND**), que siempre termina justo en el *End*. El máximo del knob es **proporcional a la duración del sample seleccionado: 100 % de su duración con un mínimo de 500 ms** (tope de seguridad 600 s); se recalcula al seleccionar otro sample y al cambiar **Trim**. Ejemplos: sample de 3 s → hasta 3000 ms (media muestra); sample de 15 s → hasta 15000 ms; samples de ≤ 0,5 s → rango clásico 0–500 ms. El valor guardado no se recorta al seleccionar un sample corto (solo se muestra limitado a su rango) y el motor limita cada disparo al máximo del sample que suena. El ataque y el resto del sample suenan a nivel completo; el fade se mide en tiempo del sample (como los tiradores), así que con *Time* al 120 % el fade dura 1,2× en tiempo real, y en modo Reverse se aplica al final de la reproducción. En la onda, la zona rayada «FADE RND X ms» (a la izquierda de *End*; junto a *Start* si el sample está en Reverse) usa el mismo límite proporcional. `0` = desactivado. |
 | **Curva RND** (0–100 %, def. 0) | Forma del fade-out de **Fade RND**: `0 %` = coseno realzado suave (comportamiento clásico); cuanto más alto, **más pronunciado** es el fade (empieza a caer antes y baja más rápido en la misma duración). Matemáticamente la curva de coseno se eleva a `1 + 3·curva/100` (1× en 0 %, 4× en 100 %); la duración aleatoria de Fade RND no cambia. **Solo está habilitado si Fade RND > 0**; con Fade RND en 0 aparece atenuado, no responde a clics y no afecta al sonido. |
 
 ### Controles por sample (panel inferior derecho)
@@ -156,12 +165,13 @@ Cierra FL Studio y copia la carpeta `ShotSampler.vst3` (de `dist/` o del ZIP) a
 | **Pan** | L 100 … C … R 100 | Ley de pan equal-power. |
 | **Pitch** | −24 … +24 semitonos | Se suma a la nota MIDI (C5 = 0). |
 | **Cents** | −100 … +100 | Ajuste fino. |
-| **Time** | 50 … 200 % | Solo activo en **Stretch** (en Resample la duración va ligada al pitch). |
+| **Time** | −200 … 0 … +200 % (def. **0**) | Solo activo en **Stretch** (en Resample la duración va ligada al pitch). Es bipolar: **`0` = duración original**. Valores positivos alargan linealmente: `+50 %` = 150 % de duración, `+200 %` = 300 % (3× más largo). Valores negativos acortan: `-50 %` = 50 % de duración, `-99 %` = 1 %, y de `-100` a `-200` la duración baja de forma geométrica desde ~1 % hasta **0,1 %** (para moldear/acortar mucho samples largos; el motor recorta la salida exactamente a esa duración). El pitch se mantiene. Se guarda el porcentaje real de tiempo (0,1–300 %), así que los proyectos antiguos con Time 50–200 % abren con la misma duración (p. ej. el antiguo `50 %` se muestra como `-50 %`). |
 | **Modo** | Resample / Stretch | *Resample*: varispeed con interpolación sinc polifásica y anti-alias al subir pitch (cambia pitch y duración). *Stretch*: vocoder de fase con bloqueo de fase por picos + resample sinc (cambia pitch manteniendo duración, o duración manteniendo pitch). Ver *Calidad del modo Stretch*. |
-| **Trim** | 0–100 % (def. **50 %**) | **Un único knob, como el TRIM de FL Studio, que corta el sample físicamente** (no mueve los tiradores *Start / End*). `0 %` = sin recorte (sample completo). Por encima de 0 % sube el umbral de detección de silencio respecto al pico del sample: justo por encima de 0 % solo quita casi-silencio (−100 dB); **50 % = −60 dB** (recorte automático clásico, activo al cargar); **100 % = −24 dB** (lo más agresivo: también quita ruidos de fondo y colas bajas). Se considera audible lo que supera el umbral (con suelo absoluto de −100 dBFS: un sample silencioso se queda entero) y se dejan 2 ms de margen a cada lado para no cortar ataques ni colas. El sample recortado es el que se dibuja en la onda y el que suena (su duración en la cabecera cambia); si el ruido de fondo supera el umbral, el corte no se nota hasta que subes el knob. Los tiradores *Start / End* siguen siendo el recorte manual dentro del sample ya recortado: se quedan donde estén al mover **Trim** (si no los has movido, en los extremos). *Reiniciar parámetros* lo devuelve a 50 % y los tiradores a 0 / 1. Se guarda por sample en el estado (v9). |
-| **Aplicar a todos** (interruptor) | **Junto al knob Trim.** OFF = Trim solo afecta al sample seleccionado. ON = el valor de Trim del sample seleccionado se aplica **inmediatamente a todos los samples** (recorte físico de cada uno, con sus tiradores intactos) y, mientras esté activo, mover el knob Trim pone ese mismo % en todos a la vez. Los samples que añadas con el interruptor activo heredan el Trim compartido. Al apagarlo, cada sample conserva su valor y el knob vuelve a afectar solo al seleccionado. El estado del interruptor se guarda (v9); los proyectos anteriores cargan con él desactivado. |
+| **Trim** | 0–100 % (def. **50 %**) | **Un único knob, como el TRIM de FL Studio, que corta el sample físicamente** (no mueve los tiradores *Start / End*). `0 %` = sin recorte (sample completo). Por encima de 0 % sube el umbral de detección de silencio respecto al pico del sample: justo por encima de 0 % solo quita casi-silencio (−100 dB); **50 % = −60 dB** (recorte automático clásico, activo al cargar); **100 % = −24 dB** (lo más agresivo: también quita ruidos de fondo y colas bajas). Se considera audible lo que supera el umbral (con suelo absoluto de −100 dBFS: un sample silencioso se queda entero) y se dejan 2 ms de margen a cada lado para no cortar ataques ni colas. El sample recortado es el que se dibuja en la onda y el que suena (su duración en la cabecera cambia); si el ruido de fondo supera el umbral, el corte no se nota hasta que subes el knob. Los tiradores *Start / End* siguen siendo el recorte manual dentro del sample ya recortado: se quedan donde estén al mover **Trim** (si no los has movido, en los extremos). *Reiniciar parámetros* lo devuelve a 50 % y los tiradores a 0 / 1. Se guarda por sample en el estado (v8; el interruptor de Trim se guarda desde v9). |
+| **Aplicar a todos** (Trim) | **Dentro de la tarjeta del Trim, debajo del knob.** OFF = Trim solo afecta al sample seleccionado. ON = el valor de Trim del sample seleccionado se aplica **inmediatamente a todos los samples** (recorte físico de cada uno, con sus tiradores intactos) y, mientras esté activo, mover el knob Trim pone ese mismo % en todos a la vez. Los samples que añadas con el interruptor activo heredan el Trim compartido. Al apagarlo, cada sample conserva su valor y el knob vuelve a afectar solo al seleccionado. El estado del interruptor se guarda (v9); los proyectos anteriores cargan con él desactivado. Es independiente del otro **Aplicar a todos** de la columna derecha. |
+| **Aplicar a todos** (Modo / Reverse / Gate) | **En la columna derecha, debajo de Modo.** Enlaza **Modo (Resample/Stretch)**, **Reverse** y **Gate** (duración). Al activarlo se aplican **inmediatamente** los tres valores del sample seleccionado a todos los samples; mientras está activo, cambiar cualquiera de esos tres en el sample seleccionado lo cambia en todos, y los samples nuevos heredan esos valores. Al apagarlo, cada sample conserva lo suyo y los cambios vuelven a afectar solo al seleccionado. Se guarda en el proyecto (estado v10); los proyectos anteriores cargan con él desactivado. |
 | **Reverse** | on/off | Invierte la reproducción del sample (y del recorte). |
-| **Gate · duración de nota** | on/off | ON = el sample suena solo mientras dura la nota (se corta con el fade de *Release*). OFF = one-shot. |
+| **Gate · duración** | on/off | ON = el sample suena solo mientras dura la nota (se corta con el fade de *Release*). OFF = one-shot. |
 | **Start / End** | tiradores sobre la onda | Recorte; doble clic (o clic con el botón central del ratón) en un tirador lo reinicia. |
 
 Etiquetas de la lista: `STRETCH` (modo Stretch), `GATE` (gate activo), `REV` (reverse).
@@ -233,10 +243,14 @@ la energía residual (artefactos) en dB respecto a la señal:
 - El estado del plugin (`.flp`, presets `.fst` / `.vstpreset`) **incrusta el audio original** de cada
   sample, además de todos los parámetros y colores: el proyecto abre aunque muevas o borres los archivos.
 - El estado guarda por sample el knob **Trim** (v8), los tiradores *Start / End* relativos al sample
-  ya recortado y el interruptor **Aplicar a todos** (v9). Los proyectos v8 (1.2.0) cargan con el
-  interruptor desactivado y su Trim guardado. Los proyectos anteriores (v1–v7) se migran al cargar: su
-  región guardada (los antiguos marcadores) se convierte en el corte físico del sample, con la misma
-  reproducción; el knob queda a 50 % si el Trim estaba activo, o a 0 % si estaba desactivado.
+  ya recortado, el interruptor **Aplicar a todos** de Trim (v9) y, desde **v10**, los interruptores
+  **Permitir clic** (Inicio RND) y **Aplicar a todos** de Modo/Reverse/Gate. Los proyectos v9 (1.2.1)
+  y anteriores cargan con los dos interruptores nuevos desactivados y conservan su Trim y su estado.
+  Los proyectos anteriores (v1–v7) se migran al cargar: su región guardada (los antiguos marcadores)
+  se convierte en el corte físico del sample, con la misma reproducción; el knob queda a 50 % si el
+  Trim estaba activo, o a 0 % si estaba desactivado. **Time** se guarda como porcentaje real de
+  duración (0,1–300 %) y **Fade RND** admite valores guardados grandes (hasta 600 s de tope, luego el
+  motor los limita a la duración de cada sample).
 - En modo automático la lista se ordena por nombre natural (al añadir uno nuevo se recoloca sola); tras
   arrastrar una fila pasa a orden manual y los nuevos se añaden al final hasta pulsar *Reordenar por
   nombre (automático)*. *Quitar todo* reinicia el modo a automático.
@@ -295,7 +309,7 @@ Source/
     SampleListPanel.h/.cpp lista con chips de color, badges, × por fila y scroll
   PluginProcessor.h/.cpp AudioProcessor (VST3) + estado
   PluginEditor.h/.cpp    ventana única redimensionable (980×640 mín.), drag & drop, timer de refresco
-Tests/EngineTests.cpp    pruebas offline del motor (805 comprobaciones)
+Tests/EngineTests.cpp    pruebas offline del motor (931 comprobaciones)
 Tools/StretchQuality.cpp banco de calidad de Stretch/Resample (métricas de artefactos)
 CMakeLists.txt           plugin VST3 + app Standalone + librería Core + tests + banco de calidad
 build.ps1                compila, testea y actualiza dist\ (descarga JUCE 8.0.15 si falta)
@@ -303,7 +317,11 @@ dist/                    binarios listos para usar + instalador (Instalar en FL 
 docs/screenshot.png      captura de la interfaz
 external/wavpack         libwavpack 5.9.0 (decodificador .wv, BSD)
 external/JUCE            JUCE 8.0.15 (se descarga con build.ps1; no está versionado)
-LICENSE                  GNU AGPL v3.0
+LICENSE                  GNU AGPL v3.0 (licencia del proyecto)
+LICENSES/                textos de licencia de JUCE y sus dependencias + libwavpack
+THIRD_PARTY_NOTICES.md   avisos y atribuciones de componentes de terceros
+CONTRIBUTING.md          cómo contribuir, compilar y enviar Pull Requests
+.github/                 plantillas de issues y de Pull Request
 ```
 
 ### Decisiones de tiempo real
@@ -321,8 +339,8 @@ LICENSE                  GNU AGPL v3.0
 
 ## 5. Verificación realizada
 
-- **Tests offline** (`ShotSamplerTests.exe`): 805 comprobaciones (alguna es condicional según el
-  valor aleatorio del disparo; 803–805 en la práctica), 0 fallos. Cubren orden natural, **orden manual** (mover filas, modo
+- **Tests offline** (`ShotSamplerTests.exe`): 931 comprobaciones (alguna es condicional según el
+  valor aleatorio del disparo; 929–931 en la práctica), 0 fallos. Cubren orden natural, **orden manual** (mover filas, modo
   manual con nuevos al final, reemplazo que conserva posición, borrado, round-trip del estado con el
   flag manual, vuelta a orden por nombre, reset con *Quitar todo*, estados v1–v7 sin los campos nuevos),
   **Trim físico estilo FL Studio** (`computeAutoTrimSamples`/`computeAutoTrim`: silencio inicial/final,
@@ -335,7 +353,7 @@ LICENSE                  GNU AGPL v3.0
   tono + 2 ms; 100 % = −24 dB corta más la cola de un one-shot sin tocar el ataque), clamp 0–100 %,
   el corte nunca se vacía (ráfaga de 0,1 ms + márgenes = 197 muestras), *Reiniciar parámetros* vuelve
   a 50 % y Start/End 0/1, reemplazar archivo mantiene el knob y corta el archivo nuevo, round-trip
-  del estado v9 con Trim + tiradores manuales relativos al sample cortado; proyectos v4–v7 migran su
+  del estado con Trim + tiradores manuales relativos al sample cortado; proyectos v4–v7 migran su
   región guardada —los viejos marcadores Start/End— a la ventana de corte físico con el mismo audio
   reproducible, los v6/v7 con Trim OFF conservan el sample completo y sus marcadores, y un estado v8
   carga su trimPct con los tiradores intactos y el interruptor nuevo desactivado),
@@ -347,14 +365,31 @@ LICENSE                  GNU AGPL v3.0
   hereda el Trim compartido —a 60 % conserva el ruido, a 80 % se corta ya al añadirse—; al desactivar
   el enlace, el knob vuelve a afectar solo al seleccionado y los demás conservan su valor; el flag
   `trimLinkAll` se guarda y se carga en el estado v9),
+  **Inicio RND anti-click / Permitir clic** (con Inicio RND > 0 y Permitir clic OFF, fade-in de coseno
+  de ~3 ms: 0 al inicio, 50 % a 1,5 ms, nivel pleno a 3 ms; con Permitir clic ON arranca a nivel pleno
+  desde la muestra 0; con Inicio RND = 0 no hay fade-in),
+  **Fade RND proporcional** (`fadeRandomMaxMs`: mínimo 500 ms, 100 % de la duración del sample,
+  3000 ms para 3 s, 13800 ms para 13,8 s y tope 600 s; el motor limita cada disparo al máximo del
+  sample que suena: un sample de 0,8 s con Fade RND guardado a 10000 ms no atenúa el inicio en la
+  práctica),
+  **Time bipolar** (mapeo −200…+200 ↔ 0,1–300 % con ida y vuelta, `-50 % = 50 %`, `-99 % = 1 %`,
+  `-149,5 % = 0,316 %`, `-200 % = 0,1 %`, `+200 % = 300 %`, extremos con clamp; en Stretch: 300 %
+  dura 3 s exactos con pitch 100 Hz y 0,1 % dura ~1 ms y corta el rabo del vocoder),
+  **Aplicar a todos (Modo/Reverse/Gate)** (sin enlace solo cambia el seleccionado; al activarlo se
+  aplican los tres valores a todos; mientras está activo cualquier cambio se propaga; los samples
+  nuevos heredan; *Reiniciar parámetros* con el enlace activo reinicia los tres en todos; al
+  desactivarlo se desacopla),
+  **Estado v10** (round-trip de `allowStartClick`, `applyAllLink`, `fadeRandomMs` > 500 ms y `timePct`
+  300 %; un estado v9 carga con los dos flags nuevos en OFF y conserva `trimLinkAll`),
   **WavPack** (extensión `.wv`, decodificación real de 8 archivos del pack de FL Studio —mono y
   estéreo, simple y multibloque—, bytes originales conservados, reproducción en el motor y
   round-trip del estado re-decodificando por mágico `wvpk`),
   límite de 30, secuencial, bolsa random (permutaciones, sin repeticiones consecutivas), azar con
   repetición, fade de choke con precisión de muestra (bloques de 37 muestras), corte seco, ventana de
   doble golpe (micro-fade de 3 ms), ventana desactivada, gate con release, muestras más cortas que la
-  nota, tracking de pitch en Resample (−12…+12 st y cents), Stretch (pitch ±, time 50/100/150/200 %,
-  frecuencia y duración medidas; transparencia en S=1: −105,6 dB; pitch +3 st con time 120 %: −99,4 dB),
+  nota, tracking de pitch en Resample (−12…+12 st y cents), Stretch (pitch ±, time 50/100/150/200 % y
+  300 %, además de 0,1 %, frecuencia y duración medidas; transparencia en S=1: −105,6 dB; pitch +3 st
+  con time 120 %: −99,4 dB),
   Resample a 1 kHz +3 st: −95,6 dB, trim/reverse, ganancia/pan/velocity/master, audition, estado
   guardado/cargado con audio incrustado y archivos borrados, estados corruptos/truncados, reemplazo,
   eliminación, estrés del pool de voces, **Inicio RND** (rango 0–X ms, aleatorio por disparo, relativo
@@ -363,12 +398,12 @@ LICENSE                  GNU AGPL v3.0
   clamp cuando el rango supera la región, sin atenuar el ataque, con Time 120 % el fade dura 1,2× y acaba
   en el *End* estirado, Reverse, combinación con Inicio RND, 0 = sin fade, **Curva RND**: 0 % = coseno
   original, 50 % = exponente 2,5 y 100 % = exponente 4 con los valores esperados al 25 % y 50 % del
-  fade, la duración aleatoria no cambia, sin efecto con Fade RND = 0 y round-trip en estado v9),
+  fade, la duración aleatoria no cambia, sin efecto con Fade RND = 0 y round-trip en el estado),
   **Quitar todo**
   (vacía la lista, no corta la voz en curso, el motor sigue usable y el estado vacío se guarda/carga)
-  y compatibilidad con estados v1–v8 (proyectos guardados con versiones anteriores: v1–v4 con Trim
+  y compatibilidad con estados v1–v9 (proyectos guardados con versiones anteriores: v1–v4 con Trim
   por defecto, v5–v7 con su flag, Fade RND/Curva RND y campos antiguos de trim leídos y migrados;
-  v8 con trimPct y Start/End relativos al sample cortado).
+  v8 con trimPct y Start/End relativos al sample cortado; v9 con trimLinkAll y los flags v10 en OFF).
 - **Banco de calidad** (`ShotSamplerQuality.exe`): tabla de artefactos antes/después incluida en
   *Calidad del modo Stretch*.
 - **pluginval v1.0.4, strictness 5** sobre el VST3 final: **SUCCESS** (incluye validador oficial
@@ -401,7 +436,13 @@ LICENSE                  GNU AGPL v3.0
   estado indica «recorte físico en todos los samples» y, al seleccionar el sample 5, su onda ya está
   cortada a 0,75 s con Trim 100 % y los tiradores en los extremos; al apagar el interruptor, poner
   Trim a 0 % en el sample 1 (vuelve a 1,00 s con su silencio inicial) y seleccionar de nuevo el
-  sample 5, este sigue a Trim 100 % y 0,75 s (el cambio ya no le afecta).
+  sample 5, este sigue a Trim 100 % y 0,75 s (el cambio ya no le afecta). En la versión 1.2.2 se
+  comprobó en la app real la nueva interfaz: **Inicio RND + Permitir clic** dentro de una tarjeta
+  naranja y **Trim + Aplicar a todos** dentro de su tarjeta con el color del sample, sin párrafos de
+  explicación; con un sample de 3,00 s seleccionado el knob **Fade RND** llega a **3000 ms** y la
+  zona rayada cubre todo el sample; **Time** llega a **+200 %** y **-200 %**; el **Aplicar a todos**
+  de la derecha con Stretch + Reverse + Gate en un sample deja los 5 samples en Stretch/reverse/gate
+  y el sample seleccionado refleja esos controles; y el layout a 980×640 se ve limpio y alineado.
 
 ## 6. Comprobación manual en FL Studio
 
@@ -420,13 +461,20 @@ Las pruebas anteriores son automáticas o en la app Standalone; dentro de FL Stu
   (ver [`LICENSE`](LICENSE)). Es software libre y gratuito: puedes usar, estudiar, compartir y
   modificar el código respetando la licencia (si distribuyes una versión modificada, debes publicar
   también su código fuente bajo AGPL-3.0).
-- **JUCE 8.0.15** © Raw Material Software Limited, licencia dual AGPL-3.0 / comercial
-  (ver [`external/JUCE/LICENSE.md`](https://github.com/juce-framework/JUCE/blob/8.0.15/LICENSE.md)).
-  Esta publicación usa JUCE bajo su licencia AGPL-3.0.
-- **libwavpack 5.9.0** © David Bryant, licencia BSD-3-Clause (texto en
-  [`external/wavpack/COPYING`](external/wavpack/COPYING)).
-- Los códecs de audio incluidos en JUCE (FLAC, Ogg Vorbis, MP3, etc.) tienen sus propias licencias
-  permisivas, detalladas en el `LICENSE.md` de JUCE.
+- **Código abierto y contribuciones:** el código fuente completo está en este repositorio. Cualquiera
+  puede abrir *issues* y enviar *Pull Requests* desde su *fork* sin permisos especiales; las
+  contribuciones se publican bajo la misma licencia **AGPL-3.0** (sin CLA). Consulta
+  [`CONTRIBUTING.md`](CONTRIBUTING.md) para el flujo de trabajo, compilación y pautas.
+- **Terceros:** los avisos y textos completos de las dependencias están en
+  [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) y en `LICENSES/`:
+  - **JUCE 8.0.15** © Raw Material Software Limited, licencia dual AGPL-3.0 / comercial; este
+    proyecto usa JUCE bajo **AGPL-3.0** (texto en [`LICENSES/JUCE-LICENSE.md`](LICENSES/JUCE-LICENSE.md);
+    código fuente exacto en https://github.com/juce-framework/JUCE/tree/8.0.15).
+  - **libwavpack 5.9.0** © David Bryant, licencia **BSD-3-Clause** (texto en
+    [`LICENSES/libwavpack-COPYING.txt`](LICENSES/libwavpack-COPYING.txt) y
+    [`external/wavpack/COPYING`](external/wavpack/COPYING)).
+  - Códecs y utilidades incluidos en JUCE (FLAC, Ogg Vorbis, VST3 SDK, zlib, libpng, libjpeg,
+    HarfBuzz, SheenBidi) con sus licencias permisivas en `LICENSES/JUCE/`.
 - **FL Studio** es una marca de Image-Line. Este proyecto es independiente y no está afiliado,
   patrocinado ni respaldado por Image-Line.
 - **AMI: MIDI Instruments** y **Google Play** son marcas de sus respectivos titulares.

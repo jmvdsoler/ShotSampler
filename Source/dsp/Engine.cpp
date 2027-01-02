@@ -262,6 +262,16 @@ namespace shotsampler
             s.params.trimPct.store (slotAt (0).params.trimPct.load (std::memory_order_relaxed),
                                     std::memory_order_relaxed);
 
+        // "Aplicar a todos" (right column): a sample added while the link is ON inherits the shared
+        // Modo, Reverse and Gate as well.
+        if (globals.applyAllLink.load (std::memory_order_relaxed) && uiCount > 0)
+        {
+            const auto& src = slotAt (0).params;
+            s.params.mode.store    (src.mode.load (std::memory_order_relaxed), std::memory_order_relaxed);
+            s.params.reverse.store (src.reverse.load (std::memory_order_relaxed), std::memory_order_relaxed);
+            s.params.gate.store    (src.gate.load (std::memory_order_relaxed), std::memory_order_relaxed);
+        }
+
         // Applies the physical trim window (default 50 % = classic auto-trim; the new asset starts
         // with its whole audio) and never touches Start/End.
         applyTrim (s);
@@ -369,6 +379,84 @@ namespace shotsampler
 
         resetParams (slotAt (uiIndex).params);   // Trim 50 %, Start/End 0..1
         applyTrim (slotAt (uiIndex));            // physical trim window at the default 50 %
+        if (globals.applyAllLink.load (std::memory_order_relaxed))
+            applySlotParamsToAll (uiIndex);      // Modo, Reverse and Gate reset on every sample too
+        stateRevision.fetch_add (1, std::memory_order_release);
+    }
+
+    void Engine::setSlotMode (int uiIndex, int mode)
+    {
+        if (uiIndex < 0 || uiIndex >= uiCount)
+            return;
+
+        const int m = (mode == (int) PwMode::Stretch) ? 1 : 0;
+        if (globals.applyAllLink.load (std::memory_order_relaxed))
+        {
+            for (int i = 0; i < uiCount; ++i)
+                slotAt (i).params.mode.store (m, std::memory_order_relaxed);
+        }
+        else
+        {
+            slotAt (uiIndex).params.mode.store (m, std::memory_order_relaxed);
+        }
+
+        stateRevision.fetch_add (1, std::memory_order_release);
+    }
+
+    void Engine::setSlotReverse (int uiIndex, bool reverse)
+    {
+        if (uiIndex < 0 || uiIndex >= uiCount)
+            return;
+
+        if (globals.applyAllLink.load (std::memory_order_relaxed))
+        {
+            for (int i = 0; i < uiCount; ++i)
+                slotAt (i).params.reverse.store (reverse, std::memory_order_relaxed);
+        }
+        else
+        {
+            slotAt (uiIndex).params.reverse.store (reverse, std::memory_order_relaxed);
+        }
+
+        stateRevision.fetch_add (1, std::memory_order_release);
+    }
+
+    void Engine::setSlotGate (int uiIndex, bool gate)
+    {
+        if (uiIndex < 0 || uiIndex >= uiCount)
+            return;
+
+        if (globals.applyAllLink.load (std::memory_order_relaxed))
+        {
+            for (int i = 0; i < uiCount; ++i)
+                slotAt (i).params.gate.store (gate, std::memory_order_relaxed);
+        }
+        else
+        {
+            slotAt (uiIndex).params.gate.store (gate, std::memory_order_relaxed);
+        }
+
+        stateRevision.fetch_add (1, std::memory_order_release);
+    }
+
+    void Engine::applySlotParamsToAll (int uiIndex)
+    {
+        if (uiIndex < 0 || uiIndex >= uiCount)
+            return;
+
+        const auto& src = slotAt (uiIndex).params;
+        const int mode = src.mode.load (std::memory_order_relaxed);
+        const bool reverse = src.reverse.load (std::memory_order_relaxed);
+        const bool gate = src.gate.load (std::memory_order_relaxed);
+
+        for (int i = 0; i < uiCount; ++i)
+        {
+            auto& p = slotAt (i).params;
+            p.mode.store (mode, std::memory_order_relaxed);
+            p.reverse.store (reverse, std::memory_order_relaxed);
+            p.gate.store (gate, std::memory_order_relaxed);
+        }
+
         stateRevision.fetch_add (1, std::memory_order_release);
     }
 
@@ -430,7 +518,9 @@ namespace shotsampler
             os.writeFloat (globals.fadeRandomMs.load());
             os.writeBool (manualOrder);
             os.writeFloat (globals.fadeRandomCurve.load());
-            os.writeBool (globals.trimLinkAll.load());       // v9: "Aplicar a todos" switch
+            os.writeBool (globals.trimLinkAll.load());       // v9: "Aplicar a todos" (Trim) switch
+            os.writeBool (globals.allowStartClick.load());   // v10: "Permitir clic" (Inicio RND)
+            os.writeBool (globals.applyAllLink.load());      // v10: "Aplicar a todos" (Modo/Reverse/Gate)
 
             os.writeInt (uiCount);
 
@@ -490,6 +580,8 @@ namespace shotsampler
         const bool savedManual = version >= 4 ? in.readBool() : false;
         const float fadeRndCurve = version >= 6 ? in.readFloat() : 0.0f;
         const bool savedTrimLinkAll = version >= 9 ? in.readBool() : false;
+        const bool savedAllowStartClick = version >= 10 ? in.readBool() : false;
+        const bool savedApplyAllLink = version >= 10 ? in.readBool() : false;
 
         // The global block must be complete (otherwise a truncated state with 0 slots would look valid).
         if (in.getNumBytesRemaining() < 4)
@@ -585,9 +677,11 @@ namespace shotsampler
         globals.velocity.store (juce::jlimit (0.0f, 100.0f, vel));
         globals.masterDb.store (juce::jlimit (-24.0f, 12.0f, masterDb));
         globals.startRandomMs.store (juce::jlimit (0.0f, 200.0f, startRndMs));
-        globals.fadeRandomMs.store (juce::jlimit (0.0f, 500.0f, fadeRndMs));
+        globals.fadeRandomMs.store (juce::jlimit (0.0f, kFadeRandomMaxMsLimit, fadeRndMs));
         globals.fadeRandomCurve.store (juce::jlimit (0.0f, kFadeRandomCurveMaxPct, fadeRndCurve));
         globals.trimLinkAll.store (savedTrimLinkAll);
+        globals.allowStartClick.store (savedAllowStartClick);
+        globals.applyAllLink.store (savedApplyAllLink);
 
         for (auto& it : loaded)
         {
@@ -605,7 +699,7 @@ namespace shotsampler
             s.params.pan.store     (juce::jlimit (-1.0f, 1.0f, it.pan));
             s.params.semis.store   (juce::jlimit (-24.0f, 24.0f, it.semis));
             s.params.cents.store   (juce::jlimit (-100.0f, 100.0f, it.cents));
-            s.params.timePct.store (juce::jlimit (50.0f, 200.0f, it.timePct));
+            s.params.timePct.store (juce::jlimit (kTimeMinPct, kTimeMaxPct, it.timePct));
             s.params.mode.store    (it.mode == (int) PwMode::Stretch ? 1 : 0);
             s.params.reverse.store (it.reverse);
             s.params.gate.store    (it.gate);
@@ -911,12 +1005,18 @@ namespace shotsampler
         const float fadeRndMs = globals.fadeRandomMs.load (std::memory_order_relaxed);
         if (fadeRndMs > 0.0f)
         {
-            fadeOutSeconds = (float) (((double) nextRandom() * (1.0 / 4294967296.0)) * (double) fadeRndMs * 0.001);
+            // The maximum random fade is proportional to the duration of the sample being played
+            // (100 %, at least 500 ms): long samples can fade much more than 500 ms, short ones keep
+            // the classic range. The knob's UI range follows the selected sample's duration.
+            const float effFadeMs = juce::jmin (fadeRndMs, fadeRandomMaxMs (asset->lengthSeconds()));
+            fadeOutSeconds = (float) (((double) nextRandom() * (1.0 / 4294967296.0)) * (double) effFadeMs * 0.001);
             fadeOutCurve = juce::jlimit (0.0f, 1.0f,
                                          globals.fadeRandomCurve.load (std::memory_order_relaxed) / kFadeRandomCurveMaxPct);
         }
 
-        target->start (asset, snap, note, velGain, hostSampleRate, jitterSeconds, fadeOutSeconds, fadeOutCurve);
+        const bool allowStartClick = globals.allowStartClick.load (std::memory_order_relaxed);
+        target->start (asset, snap, note, velGain, hostSampleRate, jitterSeconds, fadeOutSeconds, fadeOutCurve,
+                       allowStartClick);
 
         lastTriggeredSlot.store (slotId, std::memory_order_relaxed);
         triggerCounter.fetch_add (1, std::memory_order_release);

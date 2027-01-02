@@ -41,6 +41,49 @@ namespace shotsampler
     // "Curva RND": emphasis of the Fade RND shape (0 = raised cosine, 100 = most pronounced).
     inline constexpr float kFadeRandomCurveMaxPct = 100.0f;
 
+    // "Fade RND": the maximum random fade-out is proportional to the sample duration (up to 100 %
+    // of the sample), with a 500 ms floor so short samples keep the classic 0-500 ms range.
+    inline constexpr float kFadeRandomBaseMaxMs = 500.0f;
+    inline constexpr float kFadeRandomDurationFraction = 1.0f;
+    inline constexpr float kFadeRandomMaxMsLimit = 600000.0f;
+
+    /** Maximum Fade RND (ms) for a sample of the given duration: max(500 ms, 100 % of the sample). */
+    inline float fadeRandomMaxMs (double sampleDurationSeconds) noexcept
+    {
+        const double proportional = juce::jmax (0.0, sampleDurationSeconds) * 1000.0 * (double) kFadeRandomDurationFraction;
+        return (float) juce::jlimit ((double) kFadeRandomBaseMaxMs, (double) kFadeRandomMaxMsLimit, proportional);
+    }
+
+    // "Time" knob (Stretch mode only): bipolar UI control -200..+200 with 0 = original duration.
+    // It maps to the actual playback time percentage used by the engine:
+    //   0 .. +200  -> 100 % .. 300 %  (linear: +50 = 150 % duration, +200 = 300 %)
+    //  -99 .. 0    ->   1 % .. 100 %  (linear: -50 = 50 % duration, -99 = 1 %)
+    // -200 .. -99  -> 1 % .. 0.1 %   (geometric, extreme shortening for long samples)
+    inline constexpr float kTimeOffsetMin = -200.0f;
+    inline constexpr float kTimeOffsetMax = 200.0f;
+    inline constexpr float kTimeMinPct = 0.1f;
+    inline constexpr float kTimeMaxPct = 300.0f;
+
+    /** UI Time offset (-200..+200, 0 = original) -> actual playback time percentage (0.1..300 %). */
+    inline float timePctFromOffset (float offset) noexcept
+    {
+        offset = juce::jlimit (kTimeOffsetMin, kTimeOffsetMax, offset);
+        if (offset >= -99.0f)
+            return 100.0f + offset;
+        const float t = juce::jlimit (0.0f, 1.0f, (-offset - 99.0f) / 101.0f);
+        return std::pow (0.1f, t);                        // 1 % down to 0.1 % at -200
+    }
+
+    /** Actual playback time percentage (0.1..300 %) -> UI Time offset (-200..+200). */
+    inline float timeOffsetFromPct (float pct) noexcept
+    {
+        if (pct >= 1.0f)
+            return juce::jlimit (kTimeOffsetMin, kTimeOffsetMax, pct - 100.0f);
+        pct = juce::jlimit (kTimeMinPct, 1.0f, pct);
+        const float t = juce::jlimit (0.0f, 1.0f, std::log (pct) / std::log (0.1f));
+        return -(99.0f + 101.0f * t);
+    }
+
     // Note that plays a sample at its original pitch (same as FL Studio's default channel note).
     inline constexpr int kRootNote = 60;
 
@@ -56,7 +99,7 @@ namespace shotsampler
         std::atomic<float> pan     { 0.0f };    // -1 .. +1
         std::atomic<float> semis   { 0.0f };    // -24 .. +24
         std::atomic<float> cents   { 0.0f };    // -100 .. +100
-        std::atomic<float> timePct { 100.0f };  // 50 .. 200 (%)
+        std::atomic<float> timePct { 100.0f };  // 0.1 .. 300 (%) actual playback time; UI shows offset -200..+200
         std::atomic<float> start   { 0.0f };    // 0 .. 1 of the source length
         std::atomic<float> end     { 1.0f };    // 0 .. 1
         std::atomic<int>   mode    { 0 };       // PwMode
@@ -76,9 +119,11 @@ namespace shotsampler
         std::atomic<float> velocity     { 70.0f };   // 0 .. 100 (%)
         std::atomic<float> masterDb     { 0.0f };    // -24 .. +12 dB
         std::atomic<float> startRandomMs { 0.0f };   // 0 .. 200: random start offset added to Start, in ms of the sample
-        std::atomic<float> fadeRandomMs  { 0.0f };   // 0 .. 500: random fade-out length at the end of the sample, in ms
+        std::atomic<float> fadeRandomMs  { 0.0f };   // 0 .. fadeRandomMaxMs(sample): random fade-out length at the end of the sample, in ms
         std::atomic<float> fadeRandomCurve { 0.0f }; // 0 .. 100 (%): Fade RND shape emphasis (0 = raised cosine, 100 = max pronounced)
-        std::atomic<bool>  trimLinkAll  { false };   // "Aplicar a todos": the Trim knob sets the same % on every sample
+        std::atomic<bool>  trimLinkAll  { false };   // "Aplicar a todos" (under Trim): the Trim knob sets the same % on every sample
+        std::atomic<bool>  allowStartClick { false }; // "Permitir clic" (under Inicio RND): no anti-click micro-fade at the random start
+        std::atomic<bool>  applyAllLink { false };   // "Aplicar a todos" (right column): Mode, Reverse and Gate set on one sample apply to every sample
     };
 
     /**

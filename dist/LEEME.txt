@@ -1,4 +1,4 @@
-ShotSampler 1.2.1 - Sampler VST3 gratuito para FL Studio (Windows x64)
+ShotSampler 1.2.2 - Sampler VST3 gratuito para FL Studio (Windows x64)
 =====================================================================
 
 Que es
@@ -6,25 +6,50 @@ Que es
 Instrumento VST3 con hasta 30 samples (WAV, AIFF, FLAC, MP3, OGG y WavPack .wv) con choke
 mediante fade, ventana de doble golpe, disparo secuencial o aleatorio, gate por nota, pitch
 cromatico, Resample/Stretch, Trim con corte fisico del sample (estilo FL Studio), Fade RND con
-Curva RND y edicion por sample en una sola ventana. Gratis.
+Curva RND, Inicio RND con anti-click y edicion por sample en una sola ventana. Gratis y de
+codigo abierto (AGPL-3.0).
 
-Novedades de la 1.2.1
+Novedades de la 1.2.2
 ---------------------
-- Nuevo interruptor "Aplicar a todos" junto al knob Trim: al activarlo se aplica al momento el
-  mismo Trim % del sample seleccionado a TODOS los samples (recorte fisico de cada uno, sin mover
-  sus tiradores). Mientras esta activo, girar Trim cambia todos los samples a la vez y los samples
-  nuevos heredan ese mismo valor. Al desactivarlo, cada sample conserva su Trim y el knob vuelve a
-  afectar solo al seleccionado. El estado del interruptor se guarda (estado v9).
-- Los proyectos v8 (1.2.0) cargan con el interruptor desactivado y su Trim guardado.
+- Inicio RND + "Permitir clic": ahora estan juntos en una tarjeta visual. Con Inicio RND mayor
+  que 0, el arranque aleatorio lleva por defecto un micro-fade-in de ~3 ms que evita el
+  chasquido sin notarse como fade. El interruptor "Permitir clic" (deshabilitado con Inicio RND
+  en 0) permite el clic a proposito: el sample arranca a nivel pleno en el punto aleatorio.
+- Fade RND proporcional a la duracion: el maximo del knob es el 100 % de la duracion del sample
+  seleccionado, con minimo de 500 ms (sample de 3 s -> hasta 3000 ms; de 15 s -> hasta 15000 ms;
+  samples de 0,5 s o menos -> 0-500 ms). El rango se actualiza al seleccionar otro sample y al
+  cambiar Trim; la zona rayada de la onda usa el mismo limite y el motor limita cada disparo al
+  maximo del sample que suena. El valor guardado no se pierde al seleccionar un sample corto.
+- Time bipolar en modo Stretch: ahora va de -200 a +200 con 0 = duracion original y valores con
+  signo. Positivo: +50 = 150 % de duracion, +200 = 300 % (3x mas largo). Negativo: -50 = 50 %,
+  -99 = 1 % y de -100 a -200 baja de forma geometrica hasta 0,1 % de la duracion (para acortar y
+  moldear mucho samples largos). La salida termina exactamente en la duracion pedida. Los
+  proyectos antiguos conservan la misma duracion (el antiguo 50 % aparece como -50 %).
+- "Aplicar a todos" de Trim movido a la tarjeta del Trim, debajo del knob (mismo funcionamiento:
+  aplica el Trim % del seleccionado a todos y los cambios del knob afectan a todos).
+- El "Aplicar a todos" de la columna derecha (junto a Modo) ahora enlaza Modo (Resample/Stretch),
+  Reverse y Gate: al activarlo aplica los tres valores del seleccionado a todos los samples;
+  mientras esta activo, cambiar cualquiera de los tres lo cambia en todos; los samples nuevos
+  heredan esos valores; al desactivarlo cada sample conserva lo suyo. Es independiente del
+  "Aplicar a todos" de Trim.
+- Interfaz mas limpia: grupos visuales para Inicio RND + Permitir clic y para Trim + Aplicar a
+  todos, sin parrafos de explicacion; "Gate - duracion" mas corto.
+- Estado v10: guarda "Permitir clic" y el "Aplicar a todos" de Modo/Reverse/Gate. Los proyectos
+  v9 (1.2.1) y anteriores cargan con esos dos interruptores desactivados y conservan su Trim.
+- Tests ampliados: 931 comprobaciones offline, 0 fallos.
 
-Novedades de la 1.2.0
----------------------
+Novedades de la 1.2.1 (incluida)
+--------------------------------
+- Interruptor "Aplicar a todos" para aplicar el mismo Trim % a todos los samples a la vez.
+- Estado v9 y compatibilidad con proyectos anteriores.
+
+Novedades de la 1.2.0 (incluida)
+--------------------------------
 - Trim rediseñado como en FL Studio: un unico knob Trim (0-100 %) que corta el sample
   fisicamente en lugar de mover los tiradores Start/End. La onda y la reproduccion usan solo el
   sample recortado; los tiradores se quedan en los extremos (o donde los dejes a mano).
   0 % = sample completo; 50 % por defecto = umbral -60 dB (recorte automatico al cargar);
   100 % = -24 dB (quita tambien ruido de fondo y colas bajas).
-- Desaparecen el interruptor Trim y el antiguo knob Trim extra.
 - Estado v8: los proyectos anteriores (v1-v7) se migran solos (su region guardada pasa a ser el
   corte fisico del sample, con la misma reproduccion).
 - Se mantiene todo lo de la 1.1.0: Curva RND junto a Fade RND y "Permitir repetir" solo
@@ -64,5 +89,19 @@ app AMI: MIDI Instruments (controlador MIDI con varios instrumentos por USB o Wi
 FL Studio):
    https://play.google.com/store/apps/details?id=com.jairosoler.ami
 
-Documentacion completa, codigo fuente y licencia (AGPL-3.0):
+Codigo abierto, licencias y contribuir
+--------------------------------------
+ShotSampler es software libre bajo GNU AGPL v3.0 (ver LICENSE). El codigo fuente completo y la
+documentacion estan en:
    https://github.com/jmvdsoler/ShotSampler
+
+Avisos de terceros: ver THIRD_PARTY_NOTICES.md y la carpeta LICENSES/.
+- JUCE 8.0.15 (Raw Material Software Limited): licencia dual AGPL-3.0 / comercial; este proyecto
+  lo usa bajo AGPL-3.0. Texto en LICENSES/JUCE-LICENSE.md; fuente:
+  https://github.com/juce-framework/JUCE/tree/8.0.15
+- libwavpack 5.9.0 (David Bryant): BSD-3-Clause. Texto en LICENSES/libwavpack-COPYING.txt.
+- Dependencias incluidas en JUCE (FLAC, Ogg Vorbis, VST3 SDK, zlib, libpng, libjpeg, HarfBuzz,
+  SheenBidi): licencias permisivas en LICENSES/JUCE/.
+
+Cualquiera puede colaborar con issues o Pull Requests desde su fork (no hace falta invitacion);
+las contribuciones se publican bajo AGPL-3.0. Ver CONTRIBUTING.md en el repositorio.

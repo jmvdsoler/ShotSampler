@@ -50,6 +50,17 @@ void KnobControl::setValue (double newValue, bool sendNotification)
         onValueChange (value);
 }
 
+void KnobControl::setMaxValue (double newMaxValue)
+{
+    newMaxValue = juce::jmax (minV + 1.0e-6, newMaxValue);
+    if (std::abs (newMaxValue - maxV) < 1.0e-9)
+        return;
+
+    maxV = newMaxValue;
+    value = quantise (value);     // clamp the shown value to the new range
+    repaint();
+}
+
 void KnobControl::setControlEnabled (bool shouldBeEnabled)
 {
     if (enabledLook == shouldBeEnabled)

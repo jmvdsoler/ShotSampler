@@ -47,7 +47,10 @@ private:
     void updateFadeKnobStates();
     void updateTimeKnobState();
     void updateRepeatSwitchState();
+    void updateStartClickSwitchState();
     void updateFadeRndKnobState();
+    void updateFadeRndKnobRange();
+    float selectedFadeRndMaxMs() const;
     void refreshAll();
 
     // actions
@@ -84,14 +87,16 @@ private:
     SwitchButton randomSwitch { "Random", theme::accent, false };
     SwitchButton repeatSwitch { "Permitir repetir", theme::accent, false };
     SwitchButton fadeSwitch { "Fade entre samples", theme::accent, true };
+    SwitchButton startClickSwitch { "Permitir clic", theme::accent, false };   // Inicio RND: deliberate click
     KnobControl fadeKnob, doubleHitKnob, releaseKnob, velocityKnob, masterKnob, startRandomKnob, fadeRandomKnob, fadeRandomCurveKnob;
 
     // per-sample controls (reused for the selected sample)
     KnobControl gainKnob, panKnob, pitchKnob, centsKnob, timeKnob, trimKnob;
     SegmentedSwitch modeSwitch { "Resample", "Stretch", theme::accent };
-    SwitchButton trimAllSwitch { "Aplicar a todos", theme::accent, false };   // Trim knob -> every sample
+    SwitchButton trimAllSwitch { "Aplicar a todos", theme::accent, false };    // Trim knob -> every sample (under Trim)
+    SwitchButton applyAllSwitch { "Aplicar a todos", theme::accent, false };   // Mode/Reverse/Gate -> every sample (right column)
     SwitchButton reverseSwitch { "Reverse", theme::accent, false };
-    SwitchButton gateSwitch { theme::u8 ("Gate \u00B7 duraci\u00F3n de nota"), theme::accent, false };
+    SwitchButton gateSwitch { theme::u8 ("Gate \u00B7 duraci\u00F3n"), theme::accent, false };
 
     // panels
     SampleListPanel listPanel;
